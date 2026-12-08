@@ -1,5 +1,11 @@
 # Offline-first POS — living roadmap & status
 
+> **Historical design/plan.** The current scope is online-first POS with bounded emergency
+> offline cash sales. Earlier stock partitions, per-till grants, offline returns and reserved
+> voucher quotas are superseded/disabled by API ADR-042 section 13.
+> Read [current client work](current-client-work.md) and the API's current V1 state before
+> treating an item below as an enabled capability or unfinished requirement.
+
 Canonical status document for taking the clothing-commerce POS to a secure, reliable,
 end-to-end offline-first cashier. Resumable across sessions. Update the **Phase ledger** and
 **Resume point** at every phase boundary.

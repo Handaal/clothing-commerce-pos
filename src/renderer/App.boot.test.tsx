@@ -46,7 +46,13 @@ afterEach(() => {
 describe("POS boot without Clerk", () => {
   it("reaches the native floor login and signs in via the POS session bridge with no Clerk config", async () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "");
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    // Never the real network: setup is finished, and nothing else answers.
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (!String(input).includes("/api/v1/setup")) throw new TypeError("offline");
+      return new Response(JSON.stringify({ phase: "completed" }), {
+        headers: { "content-type": "application/json" },
+      });
+    });
     const { session } = installBridges();
     render(
       <ThemeProvider>

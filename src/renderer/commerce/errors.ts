@@ -24,7 +24,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
     return {
       kind: "network",
       code: "NETWORK_ERROR",
-      message: "The sale result is unknown because the API could not be reached.",
+      message: "No connection to the server. Check the internet and try again.",
       retryable: true,
     };
   }
@@ -32,7 +32,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
     return {
       kind: "contract",
       code: "CONTRACT_ERROR",
-      message: "The API returned an unexpected response.",
+      message: "Something went wrong on our side. Please try again.",
       retryable: false,
     };
   }
@@ -41,7 +41,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
       return {
         kind: "auth",
         code: error.code,
-        message: "Your session is no longer valid. Sign in again.",
+        message: "You have been signed out. Please sign in again.",
         retryable: false,
       };
     }
@@ -49,7 +49,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
       return {
         kind: "forbidden",
         code: error.code,
-        message: "You are not authorized to perform this action.",
+        message: "Your account is not allowed to do this. Ask the owner for access.",
         retryable: false,
       };
     }
@@ -57,7 +57,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
       return {
         kind: "price-changed",
         code: error.code,
-        message: "The price changed. Review and confirm the refreshed total.",
+        message: "A price changed. Check the new total and confirm.",
         retryable: false,
       };
     }
@@ -65,7 +65,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
       return {
         kind: "promotion",
         code: error.code,
-        message: "The promotion is no longer available. Review and confirm the refreshed total.",
+        message: "This offer is no longer available. Check the new total and confirm.",
         retryable: false,
       };
     }
@@ -73,7 +73,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
       return {
         kind: "inventory",
         code: error.code,
-        message: "There is not enough inventory to complete this sale.",
+        message: "There is not enough stock to complete this sale.",
         retryable: false,
       };
     }
@@ -83,7 +83,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
         code: error.code,
         message:
           error.code === "INSUFFICIENT_CASH"
-            ? "Cash received is not sufficient for the authoritative total."
+            ? "The cash received is less than the total."
             : error.message,
         retryable: false,
       };
@@ -94,7 +94,7 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
         code: error.code,
         message:
           error.code === "IDEMPOTENCY_CONFLICT"
-            ? "This sale key was already used for different sale details. Start a new attempt."
+            ? "This sale was already sent with different details. Please start the sale again."
             : error.message,
         retryable: false,
       };
@@ -102,14 +102,18 @@ export function classifyCommerceError(error: unknown): CommerceErrorView {
     return {
       kind: "server",
       code: error.code,
-      message: error.message,
+      // Server faults carry technical text; staff get a plain sentence (the code stays for support).
+      message:
+        error.status >= 500
+          ? "Something went wrong on the server. Please try again in a moment."
+          : error.message,
       retryable: error.status >= 500,
     };
   }
   return {
     kind: "server",
     code: "UNKNOWN_ERROR",
-    message: error instanceof Error ? error.message : "An unexpected error occurred.",
+    message: "Something went wrong. Please try again.",
     retryable: false,
   };
 }

@@ -10,15 +10,19 @@ import type {
 } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import type { PosAuthBridge } from "../../shared/pos-auth";
+import { useExportSource } from "../export/ExportContext";
+import { rangeSubtitle } from "../export/helpers";
 import { classifyCommerceError } from "../commerce/errors";
 import { AddStaffModal } from "./AddStaffModal";
 import { PayrollCyclePanel } from "./PayrollCyclePanel";
 import { StaffProfilesPanel } from "./StaffProfilesPanel";
 import { currencySymbol, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
-import { formatDateTime } from "../format";
+import { formatDate, formatDateTime } from "../format";
 import { DatePicker } from "../shell/DatePicker";
 import { DateRangeFilter } from "../shell/DateRangeFilter";
 import { useI18n, type TVars } from "../shell/i18n";
+import { DateTimeField } from "../shell/DateTimeField";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -35,7 +39,7 @@ const daysAgoISO = (n: number): string => {
   d.setDate(d.getDate() - n);
   return isoDate(d);
 };
-// ISO ↔ <input type="datetime-local"> (local wall-clock, no seconds).
+// ISO ↔ DateTimeField value (local wall-clock, no seconds).
 const toLocalInput = (iso: string | null): string => {
   if (!iso) return "";
   const d = new Date(iso);
@@ -82,10 +86,12 @@ export function StaffAttendance({
   client,
   currency,
   branchId,
+  rosterBridge,
 }: {
   client: TenantCommerceClient;
   currency: string;
   branchId: string | null;
+  rosterBridge?: PosAuthBridge;
 }) {
   const { t, locale } = useI18n();
   const [from, setFrom] = useState(daysAgoISO(30));
@@ -174,6 +180,11 @@ export function StaffAttendance({
     };
   }, [client, staffNonce]);
 
+  // A salary always puts the person on payroll, so anyone missing here (or at zero) has none yet.
+  const salaried = useMemo(
+    () => new Set(payroll.items.filter((r) => r.baseSalaryMinor > 0).map((r) => r.membershipId)),
+    [payroll.items],
+  );
   const roleByMember = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of staff) m.set(s.membershipId, s.roles.map((r) => r.roleName).join(", "));
@@ -181,7 +192,7 @@ export function StaffAttendance({
   }, [staff]);
   const nameByMember = useMemo(() => {
     const m = new Map<string, string>();
-    for (const s of staff) m.set(s.membershipId, s.displayName ?? s.email ?? t("staff.member"));
+    for (const s of staff) m.set(s.membershipId, s.displayName ?? t("staff.member"));
     for (const r of payroll.items)
       if (r.memberDisplayName && !m.has(r.membershipId)) m.set(r.membershipId, r.memberDisplayName);
     return m;
@@ -291,46 +302,76 @@ export function StaffAttendance({
     }, t("staff.ok.settingsSaved"));
   };
 
-  const exportCsv = () => {
-    const header = [
-      t("staff.col.employee"),
-      t("staff.col.role"),
-      t("staff.col.workedHours"),
-      t("staff.col.workedDays"),
-      t("staff.col.normalHours"),
-      t("staff.col.overtimeHours"),
-      t("staff.col.base"),
-      t("staff.col.overtime"),
-      t("staff.col.bonus"),
-      t("staff.col.deductions"),
-      t("staff.col.netPay"),
-      t("staff.col.currency"),
-    ];
-    const lines = payroll.items.map((r) => [
-      displayName(r.membershipId, r.memberDisplayName),
-      roleByMember.get(r.membershipId) ?? "",
-      r.workedHours.toFixed(2),
-      r.workedDays ?? "",
-      r.normalHours,
-      r.overtimeHours,
-      (r.baseSalaryMinor / 100).toFixed(2),
-      (r.overtimeAmountMinor / 100).toFixed(2),
-      (r.bonusMinor / 100).toFixed(2),
-      (r.deductionMinor / 100).toFixed(2),
-      (r.netPayMinor / 100).toFixed(2),
-      r.currency,
-    ]);
-    const csv = [header, ...lines]
-      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `payroll-${from}_${to}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
+  // Export (PDF / Excel) from the header menu: the payroll for the period, like shifted-cafe-v2's
+  // attendance export.
+  useExportSource(() => {
+    const money = (minor: number, cur: string) => formatMoney(minor, cur, locale);
+    const cur = payroll.items[0]?.currency ?? currency;
+    const sum = (pick: (row: (typeof payroll.items)[number]) => number) =>
+      payroll.items.reduce((total, row) => total + pick(row), 0);
+    return {
+      title: t("staff.title"),
+      subtitle: rangeSubtitle(from, to, t),
+      filename: `payroll ${from}_${to}`,
+      landscape: true,
+      sections: [
+        {
+          head: [
+            t("staff.col.employee"),
+            t("staff.col.role"),
+            t("staff.col.workedHours"),
+            t("staff.col.workedDays"),
+            t("staff.col.overtimeHours"),
+            t("staff.col.base"),
+            t("staff.col.overtime"),
+            t("staff.col.bonus"),
+            t("staff.col.deductions"),
+            t("staff.col.netPay"),
+          ],
+          alignEnd: [2, 3, 4, 5, 6, 7, 8, 9],
+          body: payroll.items.map((r) => [
+            displayName(r.membershipId, r.memberDisplayName),
+            roleByMember.get(r.membershipId) ?? "",
+            r.workedHours.toFixed(2),
+            r.workedDays ?? "",
+            r.overtimeHours,
+            money(r.baseSalaryMinor, r.currency),
+            money(r.overtimeAmountMinor, r.currency),
+            money(r.bonusMinor, r.currency),
+            money(r.deductionMinor, r.currency),
+            money(r.netPayMinor, r.currency),
+          ]),
+          foot: [
+            t("export.total"),
+            String(payroll.items.length),
+            sum((r) => r.workedHours).toFixed(2),
+            "",
+            sum((r) => r.overtimeHours),
+            money(
+              sum((r) => r.baseSalaryMinor),
+              cur,
+            ),
+            money(
+              sum((r) => r.overtimeAmountMinor),
+              cur,
+            ),
+            money(
+              sum((r) => r.bonusMinor),
+              cur,
+            ),
+            money(
+              sum((r) => r.deductionMinor),
+              cur,
+            ),
+            money(
+              sum((r) => r.netPayMinor),
+              cur,
+            ),
+          ],
+        },
+      ],
+    };
+  });
   const sym = currencySymbol(currency, locale);
 
   return (
@@ -351,13 +392,7 @@ export function StaffAttendance({
             {t("staff.month")}
           </button>
           <DateRangeFilter from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
-          <button
-            className="button button--quiet"
-            onClick={exportCsv}
-            disabled={payroll.items.length === 0}
-          >
-            {t("activity.exportCsv")}
-          </button>
+
           <button className="button button--quiet" onClick={() => window.print()}>
             {t("staff.print")}
           </button>
@@ -410,6 +445,16 @@ export function StaffAttendance({
       <StaffProfilesPanel
         client={client}
         staff={staff}
+        salaried={salaried}
+        onSetSalary={(member) =>
+          setCompEdit({
+            membershipId: member.membershipId,
+            name: member.displayName ?? t("staff.member"),
+            base: "",
+            overtime: "0",
+            normalHours: "0",
+          })
+        }
         onChanged={() => {
           setStaffNonce((value) => value + 1);
           void reload();
@@ -445,7 +490,7 @@ export function StaffAttendance({
                 <tr key={r.membershipId}>
                   <td>
                     <strong>{displayName(r.membershipId, r.memberDisplayName)}</strong>
-                    <small>{roleByMember.get(r.membershipId) || r.memberEmail || ""}</small>
+                    <small>{roleByMember.get(r.membershipId) || ""}</small>
                   </td>
                   <td className="end">
                     {r.workedHours.toFixed(1)}
@@ -549,7 +594,7 @@ export function StaffAttendance({
                         {t(`staff.adjType.${a.type}`)}
                       </span>
                     </td>
-                    <td className="muted">{a.effectiveDate}</td>
+                    <td className="muted">{formatDate(a.effectiveDate, locale)}</td>
                     <td className="muted">{a.reason ?? "—"}</td>
                     <td className={`end ${a.type === "deduction" ? "bad" : "good"}`}>
                       {a.type === "deduction" ? "−" : "+"}
@@ -718,27 +763,22 @@ export function StaffAttendance({
                 onChange={(membershipId) => setEntryEdit({ ...entryEdit, membershipId })}
                 options={staff.map((s) => ({
                   value: s.membershipId,
-                  label: s.displayName ?? s.email ?? s.membershipId,
+                  label: s.displayName ?? t("staff.member"),
                 }))}
               />
             </label>
           ) : null}
-          <label className="field">
-            {t("staff.clockIn")}
-            <input
-              type="datetime-local"
-              value={entryEdit.clockIn}
-              onChange={(e) => setEntryEdit({ ...entryEdit, clockIn: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            {t("staff.clockOutBlank")}
-            <input
-              type="datetime-local"
-              value={entryEdit.clockOut}
-              onChange={(e) => setEntryEdit({ ...entryEdit, clockOut: e.target.value })}
-            />
-          </label>
+          <DateTimeField
+            label={t("staff.clockIn")}
+            value={entryEdit.clockIn}
+            onChange={(clockIn) => setEntryEdit({ ...entryEdit, clockIn })}
+          />
+          <DateTimeField
+            label={t("staff.clockOutBlank")}
+            value={entryEdit.clockOut}
+            clearable
+            onChange={(clockOut) => setEntryEdit({ ...entryEdit, clockOut })}
+          />
         </Modal>
       ) : null}
 
@@ -853,6 +893,8 @@ export function StaffAttendance({
       {addingStaff ? (
         <AddStaffModal
           client={client}
+          currency={currency}
+          rosterBridge={rosterBridge}
           onClose={() => setAddingStaff(false)}
           onCreated={(name) => {
             setAddingStaff(false);

@@ -23,6 +23,7 @@ export {
   formatPercentBasisPoints,
   previewSalePrice,
   saleLiveState,
+  saleSkipsPricesBelow,
   type SaleFormState,
   type SaleLiveState,
 } from "@shifted/clothing-commerce-sdk";

@@ -6,6 +6,7 @@ import { installAutoFitText } from "./shell/autoFitText";
 import { I18nProvider } from "./shell/i18n";
 import { ThemeProvider } from "./shell/theme";
 import { ToastProvider } from "./shell/Toast";
+import { installTooltips } from "./shell/tooltips";
 // Self-hosted variable fonts (bundled, so the POS keeps its identity fully offline):
 // Fraunces = editorial serif display, Plus Jakarta Sans = UI text, Cairo = Arabic text.
 import "@fontsource-variable/fraunces";
@@ -31,3 +32,6 @@ createRoot(root).render(
 
 // Card figures (stat tiles, totals) shrink their font to fit their card instead of overflowing it.
 installAutoFitText(root);
+
+// Every `title` hint is drawn in the app's own colours instead of the system's dark box.
+installTooltips();

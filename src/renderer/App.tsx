@@ -1,6 +1,6 @@
 import type {
   CommerceClient,
-  CreatePosSaleResponse,
+  ManualDiscountInput,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -26,10 +26,11 @@ import { ClearCartButton } from "./cart/ClearCartButton";
 import { HeldCartsPanel } from "./cart/HeldCartsPanel";
 import { holdCart, listHeldCarts, removeHeldCart, type HeldCart } from "./cart/held";
 import { loadSellableCatalog, type SellableProduct, type SellableVariant } from "./catalog/catalog";
+import { CATALOG_CHANGED_EVENT } from "./catalog/catalog-events";
 import { SaleExecutor, type SaleExecutionState, type SalesGateway } from "./checkout/sale-executor";
 import { createConfiguredCommerceClient, type CommerceClientFactory } from "./commerce/client";
 import { classifyCommerceError, type CommerceErrorView } from "./commerce/errors";
-import { currencySymbol, formatMoney } from "./money";
+import { currencySymbol, formatMoney, parseMajorToMinor } from "./money";
 import { CatalogBrowser } from "./pos/CatalogBrowser";
 import { VariantDialog } from "./pos/VariantDialog";
 import { PayModal, type SaleCustomer, type SaleTender } from "./checkout/PayModal";
@@ -43,10 +44,13 @@ import { TeamClock } from "./pos/TeamClock";
 import { resolveRegisters, type PosRegister } from "./pos/context";
 import { StaffWorkspace } from "./staff/StaffWorkspace";
 import {
+  cachedReceiptIdentity,
+  cacheReceiptIdentity,
   receiptIdentity,
+  type BranchIdentity,
   type BusinessIdentity,
-  type ReceiptIdentity,
 } from "./pos/receipt-identity";
+import { SaleReceipt } from "./receipt/SaleReceipt";
 import { bootstrapTenants, type Tenant } from "./session/tenant";
 import { OrdersDesk } from "./orders/OrdersDesk";
 import { ActivityDesk } from "./activity/ActivityDesk";
@@ -64,17 +68,18 @@ import { SuppliersDesk } from "./suppliers/SuppliersDesk";
 import { ReportsDesk } from "./reports/ReportsDesk";
 import { SettingsDesk } from "./settings/SettingsDesk";
 import { WebsiteDesk } from "./website/WebsiteDesk";
+import { ONLINE_ORDERS_CHANGED_EVENT } from "./website/online-orders-events";
 import { useOnlineOrdersToFulfil } from "./website/useOnlineOrdersToFulfil";
 import { OfflineDeskBanner } from "./offline/OfflineDeskBanner";
 import { DESK_OFFLINE_PROFILES } from "./offline/desk-capabilities";
-import { ReviewCenter } from "./review/ReviewCenter";
-import { ServerSyncConflicts } from "./review/ServerSyncConflicts";
+import { ReviewDesk } from "./review/ReviewDesk";
 
 import { ReturnDesk } from "./returns/ReturnDesk";
 import type { ReturnsBridge } from "../shared/returns";
 import { OfflineStaffPinSignIn } from "./auth/OfflineStaffPinSignIn";
 import { LocalLogin } from "./auth/LocalLogin";
 import { capabilitiesForOperator } from "./auth/posCapabilities";
+import { toRosterCache } from "./auth/rosterCache";
 import type { PosAuthBridge, PosUser } from "../shared/pos-auth";
 import type {
   PosSessionBridge,
@@ -82,6 +87,9 @@ import type {
   PosSessionOperator,
   PosSessionSnapshot,
 } from "../shared/pos-session";
+import { NewBusiness } from "./setup/NewBusiness";
+import { ShopSetupScreen } from "./setup/ShopSetupScreen";
+import { useInstallationPhase } from "./setup/useInstallationPhase";
 import { AppShell } from "./shell/AppShell";
 import { useI18n } from "./shell/i18n";
 import { Icons } from "./shell/icons";
@@ -90,15 +98,15 @@ import { PlaceholderSection } from "./shell/PlaceholderSection";
 import { Select } from "./shell/Select";
 import { accessibleSections, SECTIONS, type Capabilities, type SectionId } from "./shell/sections";
 
-const POS_ONLY_SECTIONS = SECTIONS.filter((item) => item.id === "pos");
+/** How often the register quietly re-reads on-hand stock (online orders sell from the same shelf). */
+const STOCK_REFRESH_MS = 20_000;
+// Products are heavier to read than stock (one detail read per product), so the grid refreshes on a
+// slower cadence; a product created/edited on this POS reloads it at once via CATALOG_CHANGED_EVENT.
+const CATALOG_REFRESH_MS = 180_000;
+// Focus-triggered reloads are throttled so tabbing between windows doesn't re-read the catalog each time.
+const CATALOG_FOCUS_MIN_GAP_MS = 60_000;
 
-// i18n keys for captured tender methods, shown on the cart and receipt; resolved through `t`.
-const TENDER_LABEL_KEYS: Record<"cash" | "card" | "instapay" | "wallet", string> = {
-  cash: "pay.method.cash",
-  card: "pay.method.card",
-  instapay: "pay.method.instapay",
-  wallet: "pay.method.wallet",
-};
+const POS_ONLY_SECTIONS = SECTIONS.filter((item) => item.id === "pos");
 
 export interface PosAuth {
   isLoaded: boolean;
@@ -124,6 +132,8 @@ interface PosApplicationProps {
   posSessionBridge?: PosSessionBridge;
   sessionOperator?: PosUser | null;
   onSignIn?: (username: string, pin: string) => Promise<PosSessionLoginResult>;
+  /** The business exists but its one-time setup isn't finished: the sign-in screen says who should continue. */
+  setupUnfinished?: boolean;
 }
 
 type LoadPhase = "idle" | "loading" | "ready" | "choosing" | "empty" | "error";
@@ -146,10 +156,11 @@ export function App() {
   return <PosRoot />;
 }
 
-// Root auth broker (ADR-043). The till signs in with username + PIN against the POS-native (pos_pin) provider,
-// whose access token the main process owns and feeds to the SDK client through `getToken`. There is no Clerk in
-// the POS: first accounts are provisioned by the owner in the Admin app, then managed by POS admins in Team.
+// Root auth broker (ADR-043, ADR-045). The till signs in with username + PIN against the platform's own accounts;
+// the main process owns the access token and feeds it to the SDK client through `getToken`. A server nobody has set
+// up yet opens the one-time setup here instead, and an unfinished setup continues after its owner signs in.
 function PosRoot() {
+  const { t } = useI18n();
   const sessionBridge = typeof window === "undefined" ? undefined : window.posSession;
   const [snapshot, setSnapshot] = useState<PosSessionSnapshot | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
@@ -199,7 +210,68 @@ function PosRoot() {
     [sessionBridge],
   );
 
+  // Its own client: setup runs before, and outside, the connected desks.
+  const [setupClient] = useState<CommerceClient | null>(() => {
+    if (!sessionBridge) return null;
+    try {
+      return createConfiguredCommerceClient({ getToken: () => sessionBridge.getToken() });
+    } catch {
+      return null; // No API address: the normal sign-in explains it.
+    }
+  });
+  const { phase, recheck } = useInstallationPhase(setupClient);
+  // True from "create my business" until its owner has written down the recovery code.
+  const [creating, setCreating] = useState(false);
+  const setupTenantId = snapshot?.operator.tenantId ?? null;
+  const setupTenant = useMemo(
+    () => (setupClient && setupTenantId ? setupClient.withTenant(setupTenantId) : null),
+    [setupClient, setupTenantId],
+  );
+  const signOut = useCallback(async () => {
+    if (sessionBridge) await sessionBridge.logout();
+    setSnapshot(null);
+  }, [sessionBridge]);
+
+  // A manager signing in (or finishing setup) refreshes the names on this till's sign-in screen. Cashiers may
+  // not list accounts, and a failure only leaves the previous names.
+  const isManager = snapshot?.operator.role === "admin";
+  useEffect(() => {
+    if (!setupTenant || !isManager || phase !== "completed") return;
+    void setupTenant
+      .listPosLogins()
+      .then((logins) => window.posAuth?.replaceRosterCache(toRosterCache(logins.items)))
+      .catch(() => undefined);
+  }, [setupTenant, isManager, phase]);
+
   const operator = snapshot ? sessionOperatorToPosUser(snapshot.operator) : null;
+  if (setupClient && sessionLoaded) {
+    if (phase === "checking")
+      return <CenteredState title={t("setup.checkingTitle")} body={t("pos.state.restoringBody")} />;
+    if (phase === "new" || creating)
+      return (
+        <NewBusiness
+          client={setupClient}
+          onSignIn={(username, pin) => {
+            setCreating(true);
+            return signIn(username, pin);
+          }}
+          onReady={() => {
+            setCreating(false);
+            recheck();
+          }}
+          onExists={recheck}
+        />
+      );
+    if (phase === "in_progress" && setupTenant)
+      return (
+        <ShopSetupScreen
+          key={setupTenantId}
+          client={setupTenant}
+          onFinished={recheck}
+          onSignOut={() => void signOut()}
+        />
+      );
+  }
   return (
     <PosApplication
       auth={{
@@ -209,14 +281,12 @@ function PosRoot() {
         sessionId: snapshot?.expiresAt ?? null,
         displayName: snapshot?.operator.displayName,
         getToken: async () => (sessionBridge ? await sessionBridge.getToken() : null),
-        signOut: async () => {
-          if (sessionBridge) await sessionBridge.logout();
-          setSnapshot(null);
-        },
+        signOut,
       }}
       posSessionBridge={sessionBridge}
       sessionOperator={operator}
       onSignIn={signIn}
+      setupUnfinished={phase === "in_progress"}
     />
   );
 }
@@ -232,6 +302,7 @@ export function PosApplication({
   posSessionBridge,
   sessionOperator = null,
   onSignIn,
+  setupUnfinished = false,
 }: PosApplicationProps) {
   const { t, locale } = useI18n();
   const tokenRef = useRef(auth.getToken);
@@ -280,6 +351,13 @@ export function PosApplication({
   // eslint-disable-next-line react-hooks/refs -- gateway does not read refs during render
   const [executor] = useState(() => new SaleExecutor(gateway));
   const [saleState, setSaleState] = useState<SaleExecutionState>(executor.snapshot());
+  // The "pay the rest by" date from the last installment checkout, saved once the sale succeeds.
+  const pendingReminderRef = useRef<{ phone: string; dueDate: string } | null>(null);
+  // Latest client/translations for the success effect (kept in a ref so the effect only reacts to
+  // the sale state). Failures never undo the sale; the cashier is told to add the date by hand.
+  const saveReminderRef = useRef<
+    (promised: { phone: string; dueDate: string }, workflowId: string) => void
+  >(() => undefined);
 
   const [tenantPhase, setTenantPhase] = useState<LoadPhase>("idle");
   const [tenants, setTenants] = useState<readonly Tenant[]>([]);
@@ -289,6 +367,9 @@ export function PosApplication({
 
   const [contextPhase, setContextPhase] = useState<LoadPhase>("idle");
   const [business, setBusiness] = useState<BusinessIdentity | null>(null);
+  const [branchIdentities, setBranchIdentities] = useState<Record<string, BranchIdentity>>({});
+  // The customer of the sale just submitted, for its receipt (the sale response does not name them).
+  const [saleCustomerName, setSaleCustomerName] = useState<string | null>(null);
   const [registers, setRegisters] = useState<readonly PosRegister[]>([]);
   const [registerId, setRegisterId] = useState<string | null>(null);
   const [contextError, setContextError] = useState<CommerceErrorView | null>(null);
@@ -311,6 +392,12 @@ export function PosApplication({
   const [quoteState, setQuoteState] = useState<QuoteState>(quoteController.snapshot());
   const [codeDraft, setCodeDraft] = useState("");
   const [appliedCode, setAppliedCode] = useState<string | null>(null);
+  // Cashier ("instant") discount: typed value + % / amount toggle; `manualDiscount` is what is applied
+  // (quoted by the server and sent with the sale). Connected selling only.
+  const [discountKind, setDiscountKind] = useState<ManualDiscountInput["kind"]>("percentage");
+  const [discountDraft, setDiscountDraft] = useState("");
+  const [discountError, setDiscountError] = useState<string | null>(null);
+  const [manualDiscount, setManualDiscount] = useState<ManualDiscountInput | null>(null);
   const [quoteNonce, setQuoteNonce] = useState(0);
   const [priceConfirmationRequired, setPriceConfirmationRequired] = useState(false);
   const [priceChangedTotal, setPriceChangedTotal] = useState<number | null>(null);
@@ -378,12 +465,40 @@ export function PosApplication({
     () => (tenantId && client ? client.withTenant(tenantId) : null),
     [client, tenantId],
   );
+  useEffect(() => {
+    saveReminderRef.current = (promised, workflowId) => {
+      if (!tenantClient) return;
+      // The sale response carries no customer id; the server matched the customer on phone.
+      void tenantClient
+        .lookupCustomerByPhone(promised.phone)
+        .then((result) =>
+          result.customer
+            ? tenantClient.createCustomerReminder({
+                idempotencyKey: `sale-reminder:${workflowId}`,
+                customerId: result.customer.id,
+                dueDate: promised.dueDate,
+              })
+            : null,
+        )
+        .catch(() => setLocalError(t("pay.reminderNotSaved")));
+    };
+  }, [tenantClient, t]);
   // Website orders waiting to ship, as a sidebar badge (polled once a minute while online).
   const onlineToFulfil = useOnlineOrdersToFulfil(
     tenantClient,
     syncStatus.networkOnline && visibleSections.some((item) => item.id === "website"),
   );
   const register = registers.find((item) => item.registerId === registerId) ?? null;
+  // What receipts print above the sale. Kept apart from `registers` so a renamed branch or a new receipt
+  // design never restarts the catalog or the cart.
+  const branchIdentity = (registerId && branchIdentities[registerId]) || register?.branch;
+  const identity = useMemo(
+    () => (business && branchIdentity ? receiptIdentity(business, branchIdentity) : null),
+    [business, branchIdentity],
+  );
+  useEffect(() => {
+    if (identity) cacheReceiptIdentity(identity);
+  }, [identity]);
   const clientGross = cartTotal(cart);
 
   // The server quote is authoritative. Until a fresh quote is ready the client sum is shown only as a
@@ -392,6 +507,7 @@ export function PosApplication({
   const quoteReady = quote !== null;
   const grossMinor = quote ? quote.grossSubtotalMinor : clientGross;
   const discountMinor = quote ? quote.discountTotalMinor : 0;
+  const manualDiscountMinor = quote ? (quote.manualDiscountMinor ?? 0) : 0;
   const netMinor = quote ? quote.totalMinor : clientGross;
 
   useEffect(() => executor.subscribe(setSaleState), [executor]);
@@ -444,8 +560,17 @@ export function PosApplication({
             registerId,
             lines: cart.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
           };
-    quoteController.sync(tenantClient, basket, appliedCode, quoteNonce);
-  }, [quoteController, tenantClient, registerId, cart, appliedCode, quoteNonce, sellingMode]);
+    quoteController.sync(tenantClient, basket, appliedCode, quoteNonce, manualDiscount);
+  }, [
+    quoteController,
+    tenantClient,
+    registerId,
+    cart,
+    appliedCode,
+    quoteNonce,
+    sellingMode,
+    manualDiscount,
+  ]);
 
   const refreshOfflineState = useCallback(async () => {
     if (!offlineBridge) return;
@@ -494,6 +619,9 @@ export function PosApplication({
     setLocalError(null);
     setCodeDraft("");
     setAppliedCode(null);
+    setDiscountDraft("");
+    setDiscountError(null);
+    setManualDiscount(null);
     setPriceConfirmationRequired(false);
     setPriceChangedTotal(null);
     setPriceRefreshPending(false);
@@ -513,6 +641,8 @@ export function PosApplication({
     quoteController.reset();
     setCodeDraft("");
     setAppliedCode(null);
+    setDiscountDraft("");
+    setManualDiscount(null);
     setSellingMode("offline");
   }, [quoteController]);
 
@@ -588,6 +718,7 @@ export function PosApplication({
     setContextPhase("loading");
     setContextError(null);
     setBusiness(null);
+    setBranchIdentities({});
     setRegisters([]);
     setRegisterId(null);
     setProducts([]);
@@ -671,10 +802,145 @@ export function PosApplication({
     };
   }, [tenantClient, register, catalogNonce, saleState.phase]);
 
+  // Stock also changes outside this till — online orders, other registers, the Inventory desk — so
+  // keep the on-hand figures current while the register is open: a quiet re-read on a short interval,
+  // whenever the window regains focus, and when the online-orders count changes. A failed background
+  // read keeps the last known figures instead of blanking them.
+  useEffect(() => {
+    if (!tenantClient || !register) return;
+    let active = true;
+    let inFlight = false;
+    const refreshStock = () => {
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
+      tenantClient
+        .getPosAvailability(register.registerId)
+        .then((response) => {
+          if (!active) return;
+          setConnectedStock(new Map(response.items.map((item) => [item.variantId, item.onHand])));
+          setStockLoaded(true);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const timer = window.setInterval(refreshStock, STOCK_REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshStock();
+    };
+    window.addEventListener("focus", refreshStock);
+    window.addEventListener(ONLINE_ORDERS_CHANGED_EVENT, refreshStock);
+    document.addEventListener("visibilitychange", onVisible);
+    if (onlineToFulfil !== null) refreshStock();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshStock);
+      window.removeEventListener(ONLINE_ORDERS_CHANGED_EVENT, refreshStock);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [tenantClient, register, onlineToFulfil]);
+
+  // The product grid is loaded when the register opens; products also change outside it (the
+  // Inventory desk's Add product, Admin Mobile, another till). Reload it quietly — no loading state, the
+  // current grid stays on screen and the cart is left alone (the server quote stays authoritative for
+  // prices) — when this POS announces a product change, when the window regains focus, and on a slow
+  // interval. A failed background read keeps the current grid.
+  useEffect(() => {
+    if (!tenantClient || !register) return;
+    let active = true;
+    let inFlight = false;
+    let rerun = false;
+    let lastStarted = Date.now();
+    const refreshCatalog = () => {
+      if (inFlight) {
+        rerun = true;
+        return;
+      }
+      inFlight = true;
+      lastStarted = Date.now();
+      loadSellableCatalog(tenantClient, register.sellingCurrency)
+        .then((catalog) => {
+          if (!active) return;
+          setProducts(catalog);
+          setSelectedProductId((current) =>
+            current && catalog.some((product) => product.productId === current) ? current : null,
+          );
+          setCatalogError(null);
+          setCatalogPhase(catalog.length === 0 ? "empty" : "ready");
+        })
+        .catch((error: unknown) => {
+          console.error("[catalog] background refresh failed", error);
+        })
+        .finally(() => {
+          inFlight = false;
+          if (rerun && active) {
+            rerun = false;
+            refreshCatalog();
+          }
+        });
+    };
+    const onTimer = () => {
+      if (document.visibilityState !== "hidden") refreshCatalog();
+    };
+    const onFocus = () => {
+      if (Date.now() - lastStarted >= CATALOG_FOCUS_MIN_GAP_MS) refreshCatalog();
+    };
+    const timer = window.setInterval(onTimer, CATALOG_REFRESH_MS);
+    window.addEventListener(CATALOG_CHANGED_EVENT, refreshCatalog);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener(CATALOG_CHANGED_EVENT, refreshCatalog);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [tenantClient, register]);
+
+  // Business details, branch details and the receipt design can change in Admin Mobile or on another
+  // till; pick them up in the background like the catalog does.
+  const refreshContext = useCallback(() => {
+    if (!tenantClient) return;
+    void tenantClient
+      .getPosContext()
+      .then((context) => {
+        setBusiness(context.business.tenant);
+        setBranchIdentities(
+          Object.fromEntries(context.registers.map((item) => [item.registerId, item.branch])),
+        );
+      })
+      .catch(() => undefined); // Keep what is already shown; the next refresh tries again.
+  }, [tenantClient]);
+  useEffect(() => {
+    if (!register) return;
+    let last = Date.now();
+    const refresh = () => {
+      last = Date.now();
+      refreshContext();
+    };
+    const onFocus = () => {
+      if (Date.now() - last >= CATALOG_FOCUS_MIN_GAP_MS) refresh();
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") refresh();
+    }, CATALOG_REFRESH_MS);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [register, refreshContext]);
+
   useEffect(() => {
     if (saleState.phase === "success") {
       setCart([]);
       setPayOpen(false);
+      // Installment sale with a promised date: save it as a payment reminder on the customer. The
+      // sale response carries no customer id, so resolve it by phone (the server matched on phone).
+      const promised = pendingReminderRef.current;
+      pendingReminderRef.current = null;
+      if (promised) saveReminderRef.current(promised, saleState.workflowId);
       logActivity({
         category: "sale",
         action: "sale_completed",
@@ -790,6 +1056,46 @@ export function PosApplication({
     setCodeDraft("");
   }
 
+  function applyManualDiscount() {
+    if (manualDiscount !== null) return;
+    let next: ManualDiscountInput | null = null;
+    if (discountKind === "percentage") {
+      const percent = Number(discountDraft.trim().replace(",", "."));
+      if (Number.isFinite(percent) && percent > 0 && percent <= 100) {
+        next = { kind: "percentage", percentBp: Math.round(percent * 100) };
+      }
+    } else {
+      const amountMinor = parseMajorToMinor(discountDraft);
+      if (amountMinor !== null && amountMinor > 0) next = { kind: "fixed_amount", amountMinor };
+    }
+    if (next === null || (next.kind === "percentage" && next.percentBp <= 0)) {
+      setDiscountError(t("pos.discountInvalid"));
+      return;
+    }
+    if (next.kind === "fixed_amount" && quote && next.amountMinor > quote.totalMinor) {
+      setDiscountError(t("pos.discountTooBig"));
+      return;
+    }
+    invalidateIntent();
+    setDiscountError(null);
+    setManualDiscount(next);
+    logActivity({
+      category: "sale",
+      action: "manual_discount",
+      description:
+        next.kind === "percentage"
+          ? `Applied an instant discount of ${next.percentBp / 100}%`
+          : `Applied an instant discount of ${formatMoney(next.amountMinor)}`,
+    });
+  }
+
+  function removeManualDiscount() {
+    invalidateIntent();
+    setManualDiscount(null);
+    setDiscountDraft("");
+    setDiscountError(null);
+  }
+
   function openPayment() {
     if (showReturns || locked || priceConfirmationRequired) return;
     if (cart.length === 0) {
@@ -804,11 +1110,21 @@ export function PosApplication({
     setPayOpen(true);
   }
 
-  function completeSale(tenders: SaleTender[], customer?: SaleCustomer, amountPaidMinor?: number) {
+  function completeSale(
+    tenders: SaleTender[],
+    customer?: SaleCustomer,
+    amountPaidMinor?: number,
+    balanceDueDate?: string,
+  ) {
     if (!tenantClient || !register || locked || priceConfirmationRequired) return;
     if (cart.length === 0 || !quoteReady || quote === null) return;
+    pendingReminderRef.current =
+      customer && amountPaidMinor !== undefined && balanceDueDate
+        ? { phone: customer.phone, dueDate: balanceDueDate }
+        : null;
     setPayOpen(false);
     setLocalError(null);
+    setSaleCustomerName(customer?.name ?? null);
     // Tender against the current authoritative NET total; the server re-derives the split, validates
     // it sums to the total, and rejects a stale value. The durable journal owns the idempotency key.
     // Only the entered-code intent is threaded — automatic promotions are re-evaluated server side.
@@ -824,6 +1140,7 @@ export function PosApplication({
       })),
       lines: cart.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
       ...(appliedCode ? { promotionCode: appliedCode } : {}),
+      ...(manualDiscount ? { manualDiscount } : {}),
       ...(customer ? { customer } : {}),
       ...(amountPaidMinor !== undefined ? { amountPaidMinor } : {}),
     });
@@ -932,7 +1249,7 @@ export function PosApplication({
         <section className="auth-copy">
           <p className="eyebrow">{t("pos.connectedCashier")}</p>
           <h1>{t("app.name")}</h1>
-          <p>{t("login.localGateHint")}</p>
+          <p>{t(setupUnfinished ? "setup.signInToContinue" : "login.localGateHint")}</p>
         </section>
         <section className="auth-card">
           <LocalLogin
@@ -986,6 +1303,8 @@ export function PosApplication({
           onRefresh={refreshOfflineState}
           onUseConnected={leaveOffline}
           onSignOut={async () => leaveOffline()}
+          identity={identity ?? cachedReceiptIdentity()}
+          cashierName={offlineOperator.displayName}
           registerName={register?.registerName}
           branchName={register?.branchName}
           renderShell={offlineShell(offlineOperator.displayName, leaveOffline)}
@@ -1044,6 +1363,8 @@ export function PosApplication({
         onRefresh={refreshOfflineState}
         onUseConnected={() => setSellingMode("connected")}
         onSignOut={signOut}
+        identity={identity ?? cachedReceiptIdentity()}
+        cashierName={operator?.name ?? auth.displayName ?? null}
         registerName={register?.registerName}
         branchName={register?.branchName}
         renderShell={offlineShell(
@@ -1148,9 +1469,11 @@ export function PosApplication({
 
   if (saleState.phase === "success")
     return (
-      <Receipt
+      <SaleReceipt
         receipt={saleState.receipt}
-        identity={business ? receiptIdentity(business, register.branch) : null}
+        identity={identity}
+        cashierName={operator?.name ?? auth.displayName ?? null}
+        customerName={saleCustomerName}
         onNewSale={finishAcceptedSale}
       />
     );
@@ -1524,7 +1847,7 @@ export function PosApplication({
               <label className="promotion-code-field">
                 <input
                   aria-label={t("pos.promotionCode")}
-                  placeholder={t("pos.promotionCode")}
+                  placeholder={t("pos.voucherPlaceholder")}
                   type="text"
                   autoComplete="off"
                   value={codeDraft}
@@ -1550,6 +1873,92 @@ export function PosApplication({
                 </button>
               )}
             </div>
+            <div className="manual-discount-row">
+              <div
+                className="segmented manual-discount-kind"
+                role="radiogroup"
+                aria-label={t("pos.discountType")}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={discountKind === "percentage"}
+                  className={discountKind === "percentage" ? "is-active" : undefined}
+                  disabled={locked || manualDiscount !== null}
+                  onClick={() => {
+                    setDiscountKind("percentage");
+                    setDiscountError(null);
+                  }}
+                >
+                  %
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={discountKind === "fixed_amount"}
+                  className={discountKind === "fixed_amount" ? "is-active" : undefined}
+                  disabled={locked || manualDiscount !== null}
+                  onClick={() => {
+                    setDiscountKind("fixed_amount");
+                    setDiscountError(null);
+                  }}
+                >
+                  {currencySymbol(register.sellingCurrency, locale)}
+                </button>
+              </div>
+              <label className="promotion-code-field">
+                <input
+                  aria-label={t("pos.instantDiscount")}
+                  placeholder={
+                    discountKind === "percentage"
+                      ? t("pos.discountPercentPlaceholder")
+                      : t("pos.discountAmountPlaceholder")
+                  }
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={
+                    manualDiscount === null
+                      ? discountDraft
+                      : manualDiscount.kind === "percentage"
+                        ? `${manualDiscount.percentBp / 100}%`
+                        : formatMoney(manualDiscount.amountMinor, register.sellingCurrency, locale)
+                  }
+                  disabled={locked || manualDiscount !== null || cart.length === 0}
+                  onChange={(event) => {
+                    setDiscountDraft(event.target.value);
+                    setDiscountError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") applyManualDiscount();
+                  }}
+                />
+              </label>
+              {manualDiscount === null ? (
+                <button
+                  className="button"
+                  aria-label={t("pos.applyDiscount")}
+                  onClick={applyManualDiscount}
+                  disabled={locked || cart.length === 0 || discountDraft.trim() === ""}
+                >
+                  {t("pos.apply")}
+                </button>
+              ) : (
+                <button
+                  className="button button--quiet"
+                  aria-label={t("pos.removeDiscount")}
+                  onClick={removeManualDiscount}
+                  disabled={submitting}
+                >
+                  {t("cashier.remove")}
+                </button>
+              )}
+            </div>
+            {discountError ? (
+              <p className="promotion-note promotion-note--error" role="alert">
+                {discountError}
+              </p>
+            ) : null}
             {quoteState.status === "loading" ? (
               <p className="inline-state" role="status">
                 {t("pos.updatingTotal")}
@@ -1562,7 +1971,9 @@ export function PosApplication({
                     ? t("pos.promotionsNeedConnection")
                     : quoteState.error.code === "BRAND_NOT_AVAILABLE_AT_BRANCH"
                       ? t("pos.brandNotAvailableAtBranch")
-                      : quoteState.error.message || t("pos.pricingUnavailable")}
+                      : quoteState.error.code === "MANUAL_DISCOUNT_OUT_OF_RANGE"
+                        ? t("pos.discountTooBig")
+                        : quoteState.error.message || t("pos.pricingUnavailable")}
                 </span>
                 {quoteState.error.retryable ||
                 (quoteState.error.kind === "network" && offlineReadiness.ready) ? (
@@ -1615,6 +2026,17 @@ export function PosApplication({
             <div className="total-row total-row--discount">
               <span>{t("pos.promotionDiscount")}</span>
               <strong>−{formatMoney(discountMinor, register.sellingCurrency, locale)}</strong>
+            </div>
+          ) : null}
+          {manualDiscountMinor > 0 ? (
+            <div className="total-row total-row--discount">
+              <span>
+                {t("pos.instantDiscount")}
+                {manualDiscount?.kind === "percentage"
+                  ? ` (${manualDiscount.percentBp / 100}%)`
+                  : ""}
+              </span>
+              <strong>−{formatMoney(manualDiscountMinor, register.sellingCurrency, locale)}</strong>
             </div>
           ) : null}
           <div className="total-row total-row--due">
@@ -1755,19 +2177,20 @@ export function PosApplication({
       headerStart={section === "pos" ? posHeaderStart : undefined}
       headerActions={section === "pos" ? posHeaderActions : undefined}
       badges={onlineToFulfil ? { website: onlineToFulfil } : undefined}
+      printBrand={register?.branch.displayName ?? register?.branchName}
     >
       {deskBanner ? <div className="desk-preamble">{deskBanner}</div> : null}
       {section === "pos" ? (
         posContent
       ) : section === "orders" ? (
-        <OrdersDesk client={tenantClient} />
+        <OrdersDesk client={tenantClient} identity={identity} />
       ) : section === "inventory" ? (
-        <InventoryDesk client={tenantClient} />
+        <InventoryDesk client={tenantClient} canEditThreshold={capabilities.settings} />
       ) : section === "customers" ? (
         <CustomersDesk
           client={tenantClient}
           currency={register.sellingCurrency}
-          identity={business ? receiptIdentity(business, register.branch) : null}
+          identity={identity}
         />
       ) : section === "vouchers" ? (
         <VouchersDesk client={tenantClient} currency={register.sellingCurrency} />
@@ -1809,154 +2232,25 @@ export function PosApplication({
       ) : section === "activity" ? (
         <ActivityDesk />
       ) : section === "review" ? (
-        <main className="staff-shell">
-          {/* ADR-042 §13.5: server conflict report first, then this till's local outbox review. */}
-          <ServerSyncConflicts
-            client={tenantClient}
-            registerId={registerId}
-            syncStatus={syncStatus}
-          />
-          <ReviewCenter bridge={offlineBridge} />
-        </main>
+        <ReviewDesk
+          client={tenantClient}
+          registerId={registerId}
+          syncStatus={syncStatus}
+          bridge={offlineBridge}
+        />
       ) : section === "settings" ? (
         <SettingsDesk
           client={tenantClient}
           currency={register.sellingCurrency}
           posAuthBridge={posAuthBridge}
           operator={operator}
+          identity={identity}
+          onBusinessSaved={refreshContext}
         />
       ) : (
         <PlaceholderSection section={activeSection} />
       )}
     </AppShell>
-  );
-}
-
-function Receipt({
-  receipt,
-  identity,
-  onNewSale,
-}: {
-  receipt: CreatePosSaleResponse;
-  identity: ReceiptIdentity | null;
-  onNewSale: () => void;
-}) {
-  const { t, locale } = useI18n();
-  // Derive every figure from the immutable returned sale. `order.totalMinor` is the payable net; the
-  // gross subtotal is the sum of the returned line totals and the discount is the difference. The sale
-  // response carries no applied-promotion identity, so no promotion name/code is shown — only the
-  // canonical amounts from the accepted sale are rendered.
-  const grossSubtotalMinor = receipt.order.lines.reduce(
-    (sum, line) => sum + line.lineTotalMinor,
-    0,
-  );
-  const discountMinor = grossSubtotalMinor - receipt.order.totalMinor;
-  const cashTender = receipt.payments.find((tender) => tender.method === "cash") ?? null;
-  return (
-    // `receipt-print-overlay` / `receipt-print` reuse the receipt @media print rules: only this card prints.
-    <main className="receipt-shell receipt-print-overlay">
-      <section className="receipt-card receipt-print">
-        <div className="success-mark no-print" aria-hidden="true">
-          ✓
-        </div>
-        {/* Configured business/branch identity rendered at receipt time from trusted POS context.
-            Optional fields are omitted when absent; this is not a sale snapshot. */}
-        {identity ? (
-          <div className="receipt-identity">
-            <strong className="receipt-business-name">{identity.businessName}</strong>
-            {identity.legalName ? <span>{identity.legalName}</span> : null}
-            {identity.taxIdentifier ? (
-              <span>{t("receipt.taxId", { id: identity.taxIdentifier })}</span>
-            ) : null}
-            <span className="receipt-branch-name">{identity.branchName}</span>
-            {identity.branchAddressLines.map((line, index) => (
-              <span key={`address-${index}`}>{line}</span>
-            ))}
-            {identity.branchContactLines.map((line, index) => (
-              <span key={`contact-${index}`}>{line}</span>
-            ))}
-          </div>
-        ) : null}
-        <p className="eyebrow">{t("receipt.saleCompleted")}</p>
-        <h1>{t("receipt.order", { number: receipt.order.orderNumber })}</h1>
-        <p className="receipt-status">{t("receipt.cashCaptured")}</p>
-        <div className="receipt-lines">
-          {receipt.order.lines.map((line) => (
-            <div key={line.id} className="receipt-line">
-              <div>
-                <strong>{line.productName}</strong>
-                <span>
-                  {line.variantName ?? line.optionSummary ?? line.sku} ·{" "}
-                  {t("cashier.sku", { sku: line.sku })}
-                </span>
-                <span>
-                  {line.quantity} ×{" "}
-                  {formatMoney(line.unitPriceMinor, receipt.order.currency, locale)}
-                </span>
-              </div>
-              <strong>{formatMoney(line.lineTotalMinor, receipt.order.currency, locale)}</strong>
-            </div>
-          ))}
-        </div>
-        <div className="receipt-totals">
-          <div>
-            <span>{t("pos.grossSubtotal")}</span>
-            <strong>{formatMoney(grossSubtotalMinor, receipt.order.currency, locale)}</strong>
-          </div>
-          {discountMinor > 0 ? (
-            <div className="receipt-discount">
-              <span>{t("pos.promotionDiscount")}</span>
-              <strong>−{formatMoney(discountMinor, receipt.order.currency, locale)}</strong>
-            </div>
-          ) : null}
-          <div>
-            <span>{t("cashier.total")}</span>
-            <strong>{formatMoney(receipt.order.totalMinor, receipt.order.currency, locale)}</strong>
-          </div>
-          {receipt.payments.map((tender) => (
-            <div key={tender.id}>
-              <span>{t(TENDER_LABEL_KEYS[tender.method])}</span>
-              <strong>{formatMoney(tender.amountMinor, tender.currency, locale)}</strong>
-            </div>
-          ))}
-          {cashTender ? (
-            <>
-              <div>
-                <span>{t("cashier.cashReceived")}</span>
-                <strong>
-                  {formatMoney(
-                    cashTender.cashReceivedMinor ?? cashTender.amountMinor,
-                    cashTender.currency,
-                    locale,
-                  )}
-                </strong>
-              </div>
-              <div className="receipt-change">
-                <span>{t("cashier.change")}</span>
-                <strong>
-                  {formatMoney(cashTender.changeMinor ?? 0, cashTender.currency, locale)}
-                </strong>
-              </div>
-            </>
-          ) : null}
-          <div>
-            <span>{t("receipt.fulfillment")}</span>
-            <strong>{t("receipt.completed")}</strong>
-          </div>
-        </div>
-        {identity?.receiptFooter ? (
-          <p className="receipt-footer">{identity.receiptFooter}</p>
-        ) : null}
-        <div className="receipt-actions no-print">
-          <button className="button button--quiet" onClick={() => window.print()}>
-            {t("receipt.print")}
-          </button>
-          <button className="button button--complete" onClick={onNewSale}>
-            {t("receipt.newSale")}
-          </button>
-        </div>
-      </section>
-    </main>
   );
 }
 

@@ -81,6 +81,7 @@ export interface DatePickerProps {
   ariaLabel?: string;
   placeholder?: string;
   className?: string;
+  disabled?: boolean;
 }
 
 export function DatePicker({
@@ -92,11 +93,15 @@ export function DatePicker({
   ariaLabel,
   placeholder,
   className,
+  disabled = false,
 }: DatePickerProps) {
   const { t, locale } = useI18n();
   const isRtl = locale.startsWith("ar");
 
   const [open, setOpen] = useState(false);
+  // Disabling while the popover is open (e.g. a submit starts) closes it so no date can be picked,
+  // and it stays closed when the picker is re-enabled. Adjusting state during render avoids an effect.
+  if (disabled && open) setOpen(false);
   // When the trigger sits near the viewport's inline-end edge, a start-anchored popover would spill its
   // last column off-screen (forcing a horizontal scroll). Flip it to end-anchored so it opens inward.
   const [alignEnd, setAlignEnd] = useState(false);
@@ -267,6 +272,7 @@ export function DatePicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={ariaLabel}
+        disabled={disabled}
         onClick={() => (open ? close() : openPicker())}
         onKeyDown={(event) => {
           if (!open && (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ")) {

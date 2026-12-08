@@ -1,0 +1,94 @@
+# Current POS work — December 3, 2026
+
+Local baseline: SDK `0.66.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+emergency offline cash sales. Later working-tree changes are not asserted to be merged/released.
+[README](../README.md) covers configuration and durable sale recovery.
+
+## Inventory and lifecycle
+
+`src/renderer/inventory/InventoryDesk.tsx` joins inventory with catalog lifecycle. It distinguishes
+item counts from variant/SKU counts, marks/sinks archived products, and excludes them from live stock/
+valuation totals. `inventory/stock-level.ts` classifies zero/negative on-hand as out and positive
+quantities up to the server's business threshold as low.
+
+The threshold is editable from Inventory/Business settings for permitted accounts; the server
+validates `settings.manage`, range 1–1000 and idempotency. It defaults to 5, is returned on every
+inventory page, and also drives mobile/insights stock attention.
+
+Archive/reactivate applies to the whole product through `setProductStatus` (`catalog.author`).
+Archive force-unpublishes; reactivation returns it to the till when otherwise sellable, clears
+archive metadata and leaves the website unpublished. `catalog/catalog-events.ts` tells the till
+to refresh. This needs API migration `20261202120000_product_reactivation.sql`, not a new SDK method.
+
+## Connected selling and customer follow-up
+
+`src/renderer/checkout/PayModal.tsx` supports recorded cash/card/Instapay/wallet tenders, splits,
+installments and an optional connected cashier discount. Percentage/fixed discount intent is sent
+to the quote and durable sale command; the API computes it after the winning promotion. Client
+previews never authorize a price, refund, stock issue, or payment-provider result.
+
+Manual discounts are connected-only, have no per-role cap/manager override yet, and are recorded
+with the actor. Offline cash acceptance remains the separate signed, durable workflow; never carry
+a connected promotional/manual net amount into an offline sale.
+
+Customers shows outstanding/overdue balances, method-labelled paydowns and promised-date reminders
+(`src/renderer/customers/CustomerReminders.tsx`). Connected installment checkout can save a promised
+date after acceptance. A follow-up failure must not create a replacement sale. WhatsApp opens
+locally; reminders are not sent by a background server.
+
+## Reports, exports, website, and desktop behavior
+
+- `src/renderer/reports/DailySalesReport.tsx` and `InsightsReport.tsx` consume canonical API reports.
+  Estimated profit uses current unit cost; delivery fees stay separate from merchandise sales.
+- `src/renderer/export/` renders local PDF/Excel documents from registered desk data. A fixed main
+  IPC command validates trusted origin, export kind, filename and size before using a save dialog.
+  This is a presentation export, separate from API-owned reporting CSV datasets.
+- `src/renderer/website/HeroProductSection.tsx` edits the hero's selected product/photo/label/price.
+  The website desk also provides catalog, media, delivery, online-order and request operations.
+- Receipt printing uses the renderer/system print dialog; there is no specialized fiscal-printer
+  integration. Tender/sale values come from the accepted server or durable local receipt.
+- `src/main/main.ts` reasserts web-content focus when the desktop window regains OS focus so input
+  fields do not silently ignore keystrokes.
+- The server/client override-password policy is minimum four characters with no maximum/additional
+  composition rules, following the December 1 owner decision. This supersedes the older ADR proposal.
+
+## Security and persistence boundaries
+
+Electron main owns protected tokens/keys, SQLite, durable prepared/accepted/acknowledged commands,
+signing, offline eligibility and sync. Preload exposes only named typed operations. Preserve
+sandboxing, context isolation, disabled Node integration and web security. Keep exact API/CORS
+origins; never solve connectivity by widening the Electron boundary.
+
+Current ADR-042 section 13 disables the earlier stock-partition/per-till grant/offline-return/
+reserved-voucher model. Historical tables, modules or tests do not mean those workflows are enabled.
+Cashier acknowledgement remains distinct from API acceptance and synchronization.
+
+## Verification
+
+December 2: TypeScript/lint passed; **523 unit tests passed, 7 skipped** (93 passing files,
+5 skipped files). New focused files include `InventoryDesk.archive.test.tsx`,
+`InventoryDesk.stock-levels.test.tsx` and `stock-level.test.ts`.
+
+```powershell
+pnpm typecheck
+pnpm lint
+pnpm test
+```
+
+The API's catalog/reactivation, settings, reporting and customer-balance persistence checks also
+passed on disposable databases. Packaged SQLite/crash recovery, device acceptance, and complete
+sale/refund HTTP integration were not rerun for this review. Use the release gates in
+[README](../README.md) before release.
+
+## Receipts, installments and online order confirmation
+
+`src/renderer/receipt/compose.ts` turns a sale into receipt lines. `ReceiptPaper.tsx` shows them and
+`raster.ts` draws the same lines as an image for ESC/POS printers (80 or 58 mm, Arabic included). The main
+process sends the bytes over the network, a Windows printer or a COM port (`src/main/printing/`); the
+connection is kept per till in `receipt-printer.json`. Without a receipt printer, Print receipt opens the
+Windows print window and nothing prints by itself. Settings › Receipt edits the shared design.
+
+In `checkout/PayModal.tsx` the cashier picks Pay in full or Installments; with installments the amount paid
+now is typed once and cash received is only needed to give change. Website orders show a To confirm queue
+first. `shell/tooltips.ts` draws every `title` hint in the app's colours, and `shell/useLiveRefresh.ts`
+keeps open order and stock lists current. Not verified on a real thermal printer.

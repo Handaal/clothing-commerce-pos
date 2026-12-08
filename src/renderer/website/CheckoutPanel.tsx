@@ -16,6 +16,7 @@ import { useModalA11y } from "../shell/useModalA11y";
 import { MAX_PAGES } from "./access";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { websiteBrandFirst } from "./website-brand";
 
 export type CheckoutClient = Pick<
   TenantCommerceClient,
@@ -82,7 +83,7 @@ export function CheckoutPanel({
           client.listInventoryLocations({ limit: 100, ...(cursor ? { cursor } : {}) }),
         ),
       ]);
-      setStorefronts(list.items);
+      setStorefronts(websiteBrandFirst(list.items));
       setBrands(brandList);
       setLocations(locationList);
     } catch (err) {
@@ -190,7 +191,14 @@ export function CheckoutPanel({
               <tbody>
                 {storefronts.map((item) => (
                   <tr key={item.brandId} data-testid={`website-checkout-${item.brandId}`}>
-                    <td>{brandName.get(item.brandId) ?? item.brandId}</td>
+                    <td>
+                      {brandName.get(item.brandId) ?? item.brandId}
+                      {item.isWebsiteBrand ? (
+                        <span className="pill pill--good website-brand-pill">
+                          {t("website.brand.live")}
+                        </span>
+                      ) : null}
+                    </td>
                     <td>
                       {locationName.get(item.inventoryLocationId) ?? item.inventoryLocationId}
                     </td>

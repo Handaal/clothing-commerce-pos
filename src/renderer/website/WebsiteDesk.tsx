@@ -1,5 +1,6 @@
 import type { MeContextResponse, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useDomExportSource } from "../export/useDomExport";
 
 import { useI18n } from "../shell/i18n";
 import { SkeletonLines } from "../shell/Skeleton";
@@ -17,6 +18,7 @@ import { CatalogPanel } from "./CatalogPanel";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { PhotosPanel } from "./PhotosPanel";
 import { ReturnRequestsPanel, SignupsPanel } from "./RequestsPanels";
+import { websiteBrandFirst } from "./website-brand";
 
 export type WebsiteTab =
   | "overview"
@@ -168,8 +170,18 @@ export function WebsiteDesk({
   const tabs = access ? visibleWebsiteTabs(access) : [];
   const activeTab = tabs.some((item) => item.id === tab) ? tab : "overview";
 
+  // Export (PDF / Excel): the tables of the open tab (online orders, sales, promotions, publication…).
+  const deskRef = useRef<HTMLElement>(null);
+  useDomExportSource(deskRef, () => {
+    const label = t(tabs.find((item) => item.id === activeTab)?.labelKey ?? "nav.website");
+    return {
+      title: `${t("nav.website")} · ${label}`,
+      filename: `${t("nav.website")} ${label}`,
+    };
+  });
+
   return (
-    <main className="staff-shell website-desk">
+    <main className="staff-shell website-desk" ref={deskRef}>
       <header className="staff-topbar">
         <div>
           <p className="eyebrow">{t("website.eyebrow")}</p>
@@ -210,6 +222,7 @@ export function WebsiteDesk({
           ) : activeTab === "orders" ? (
             <OnlineOrdersPanel
               client={client}
+              canConfirm={access.ordersConfirm}
               canFulfill={access.ordersFulfill}
               canCancel={access.ordersCancel}
               canCollect={access.ordersCollect}
@@ -228,7 +241,7 @@ export function WebsiteDesk({
           ) : activeTab === "returns" ? (
             <ReturnRequestsPanel client={client} />
           ) : activeTab === "signups" ? (
-            <SignupsPanel client={client} />
+            <SignupsPanel client={client} canRemove={access.settingsManage} />
           ) : activeTab === "sales" ? (
             <SalesPanel client={client} canManage={access.promotionsManage} />
           ) : activeTab === "publication" ? (
@@ -301,7 +314,13 @@ function CheckoutSummary({ client }: { client: WebsiteClient }) {
     | { status: "error"; message: string }
     | {
         status: "ready";
-        rows: { brandId: string; brand: string; cod: boolean; currency: string }[];
+        rows: {
+          brandId: string;
+          brand: string;
+          cod: boolean;
+          currency: string;
+          isWebsiteBrand: boolean;
+        }[];
       }
   >({ status: "loading" });
 
@@ -315,12 +334,15 @@ function CheckoutSummary({ client }: { client: WebsiteClient }) {
       const names = new Map(brands.items.map((brand) => [brand.id, brand.displayName]));
       setState({
         status: "ready",
-        rows: settings.items.map((item) => ({
-          brandId: item.brandId,
-          brand: names.get(item.brandId) ?? item.brandId,
-          cod: item.codEnabled,
-          currency: item.currency,
-        })),
+        rows: websiteBrandFirst(
+          settings.items.map((item) => ({
+            brandId: item.brandId,
+            brand: names.get(item.brandId) ?? item.brandId,
+            cod: item.codEnabled,
+            currency: item.currency,
+            isWebsiteBrand: item.isWebsiteBrand === true,
+          })),
+        ),
       });
     } catch (err) {
       setState({ status: "error", message: describeWebsiteError(err, t) });
@@ -354,7 +376,14 @@ function CheckoutSummary({ client }: { client: WebsiteClient }) {
               className="website-card website-card--static"
               data-testid={`website-overview-brand-${row.brandId}`}
             >
-              <strong>{row.brand}</strong>
+              <strong>
+                {row.brand}
+                {row.isWebsiteBrand ? (
+                  <span className="pill pill--good website-brand-pill">
+                    {t("website.brand.live")}
+                  </span>
+                ) : null}
+              </strong>
               <span className="muted">
                 {t("website.checkout.currency")}: {row.currency}
               </span>

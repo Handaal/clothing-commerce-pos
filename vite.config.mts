@@ -39,11 +39,15 @@ function resolveRendererOrigin(mode: string, cwd: string): string {
 export default defineConfig(({ mode }) => {
   const cwd = process.cwd();
   const commerceApiUrl = resolveRendererOrigin(mode, cwd);
+  // Optional public object-storage base for photo thumbnails in Website Management (same value as the
+  // Storefront's STOREFRONT_MEDIA_BASE_URL). Not a secret; empty means "show the stored path".
+  const mediaBaseUrl = (loadEnv(mode, cwd, "").COMMERCE_MEDIA_BASE_URL ?? "").trim();
 
   return {
     plugins: [react()],
     define: {
       "import.meta.env.COMMERCE_API_URL": JSON.stringify(commerceApiUrl),
+      "import.meta.env.COMMERCE_MEDIA_BASE_URL": JSON.stringify(mediaBaseUrl),
     },
     build: {
       outDir: "dist",

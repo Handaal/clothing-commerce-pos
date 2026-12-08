@@ -14,6 +14,7 @@ function makeQuote(totalMinor: number, gross = totalMinor): PosQuoteResponse {
     discountTotalMinor: gross - totalMinor,
     totalMinor,
     codeStatus: "none",
+    manualDiscountMinor: 0,
     promotion: null,
   };
 }

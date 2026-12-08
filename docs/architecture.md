@@ -1,22 +1,24 @@
 # POS desktop architecture
 
 ```text
-Sandboxed React renderer -> narrow typed preload -> Electron main -> local SQLite ledger
-Sandboxed React renderer -> versioned SDK over HTTPS -> Commerce API -> authoritative commerce core
-Electron main -> versioned SDK over HTTPS -> enrollment/offline-bootstrap endpoints
-Electron main -> packed versioned SDK -> offline-sale ingestion endpoint
+Sandboxed React renderer -> fixed typed preload -> Electron main -> local SQLite ledger
+Renderer SDK reads -> protected main-owned session transport -> Commerce API
+Durable main-process sale/return commands -> versioned SDK -> Commerce API
+Electron main -> versioned SDK -> enrollment/offline-bootstrap/offline-sale ingestion
 ```
 
 `contextIsolation`, renderer sandboxing, web security, and disabled Node integration remain mandatory.
 The renderer has no SQL, filesystem path, device private key, unrestricted Node/Electron API, or
 generic IPC channel. Main owns SQLite, OS-protected device keys, command signing, local eligibility,
-and the future hardware boundary. The preload exposes only named offline queries/commands plus
-immutable foundation metadata.
+and the hardware boundary. Preload exposes only fixed typed session, sale/return, offline, activity,
+theme/export and metadata operations, never arbitrary SQL/filesystem/IPC capabilities.
 
 The Commerce API remains authoritative for identity, authorization, register context, products,
 prices, inventory, orders, and policy. SQLite is durable operational state for one installation; it
-is not a second business database. Connected checkout remains the existing renderer SDK flow and is
-not conditional on offline enrollment or local readiness.
+is not a second business database. Connected checkout is journaled by the main-process sale service
+before the network call; uncertain outcomes retain the same command/key across restart. API acceptance
+and cashier acknowledgement are separate durable states. See [current work](current-client-work.md)
+and [README](../README.md) for the current SDK pin, sign-in and recovery behavior.
 
 ## Local durability
 

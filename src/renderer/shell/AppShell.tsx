@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { ExportButton } from "../export/ExportButton";
+import { ExportProvider } from "../export/ExportContext";
 import { useI18n, useT } from "./i18n";
 import { Icons } from "./icons";
 import { SECTION_GROUPS, type SectionDef, type SectionId } from "./sections";
@@ -18,6 +20,8 @@ interface AppShellProps {
   headerActions?: ReactNode;
   /** Work waiting in a section (e.g. website orders to ship), shown as a count on its nav item. */
   badges?: Partial<Record<SectionId, number>>;
+  /** Business / branch name at the top of an exported PDF. */
+  printBrand?: string;
   children: ReactNode;
 }
 
@@ -31,6 +35,7 @@ export function AppShell({
   headerStart,
   headerActions,
   badges,
+  printBrand,
   children,
 }: AppShellProps) {
   const t = useT();
@@ -39,96 +44,99 @@ export function AppShell({
   const initial = userName.trim().slice(0, 1).toUpperCase() || "?";
 
   return (
-    <div className="shell">
-      <aside className="shell-sidebar">
-        <div className="shell-brand">
-          <div className="shell-brand__mark" aria-hidden="true">
-            {t("app.name").slice(0, 1)}
+    <ExportProvider>
+      <div className="shell">
+        <aside className="shell-sidebar">
+          <div className="shell-brand">
+            <div className="shell-brand__mark" aria-hidden="true">
+              {t("app.name").slice(0, 1)}
+            </div>
+            <div className="shell-brand__text">
+              <strong>{t("app.name")}</strong>
+              <span>{t("app.tagline")}</span>
+            </div>
           </div>
-          <div className="shell-brand__text">
-            <strong>{t("app.name")}</strong>
-            <span>{t("app.tagline")}</span>
-          </div>
+
+          <nav className="shell-nav" aria-label={t("app.name")}>
+            {SECTION_GROUPS.map((group) => {
+              const items = sections.filter((section) => section.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div className="shell-nav__group" key={group}>
+                  <p className="shell-nav__group-label">{t(`nav.group.${group}`)}</p>
+                  {items.map((section) => {
+                    const Icon = Icons[section.icon];
+                    const isActive = section.id === active;
+                    const label = t(section.labelKey);
+                    const badge = badges?.[section.id] ?? 0;
+                    const badgeLabel =
+                      badge > 0 ? t("nav.waitingCount", { label, count: badge }) : label;
+                    return (
+                      <button
+                        key={section.id}
+                        type="button"
+                        className={`shell-nav__item${isActive ? " shell-nav__item--active" : ""}`}
+                        aria-current={isActive ? "page" : undefined}
+                        aria-label={badgeLabel}
+                        // The sidebar collapses to icons on smaller tills; the tooltip keeps the name.
+                        title={badgeLabel}
+                        onClick={() => onNavigate(section.id)}
+                      >
+                        <Icon />
+                        <span>{label}</span>
+                        {badge > 0 ? (
+                          <span className="shell-nav__badge" aria-hidden="true">
+                            {badge > 99 ? "99+" : badge}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            className="shell-nav__item shell-nav__signout"
+            onClick={onSignOut}
+            disabled={signOutDisabled}
+            title={t("nav.signOut")}
+          >
+            <Icons.logout />
+            <span>{t("nav.signOut")}</span>
+          </button>
+        </aside>
+
+        <div className="shell-main">
+          <header className="shell-header">
+            {headerStart ? <div className="shell-header__start">{headerStart}</div> : null}
+            <div className="shell-header__actions">
+              {headerActions ? (
+                <div className="shell-header__section-actions">{headerActions}</div>
+              ) : null}
+              {active !== "pos" ? <ExportButton brand={printBrand ?? ""} /> : null}
+              <UserMenu
+                userName={userName}
+                initial={initial}
+                themeLabel={theme === "dark" ? t("chrome.theme.toLight") : t("chrome.theme.toDark")}
+                themeIcon={theme === "dark" ? <Icons.sun /> : <Icons.moon />}
+                onToggleTheme={toggleTheme}
+                languageLabel={t("chrome.language")}
+                onToggleLanguage={toggleLang}
+                signOutLabel={t("nav.signOut")}
+                onSignOut={onSignOut}
+                signOutDisabled={signOutDisabled}
+                menuLabel={t("chrome.userMenu")}
+              />
+            </div>
+          </header>
+
+          <main className="shell-content">{children}</main>
         </div>
-
-        <nav className="shell-nav" aria-label={t("app.name")}>
-          {SECTION_GROUPS.map((group) => {
-            const items = sections.filter((section) => section.group === group);
-            if (items.length === 0) return null;
-            return (
-              <div className="shell-nav__group" key={group}>
-                <p className="shell-nav__group-label">{t(`nav.group.${group}`)}</p>
-                {items.map((section) => {
-                  const Icon = Icons[section.icon];
-                  const isActive = section.id === active;
-                  const label = t(section.labelKey);
-                  const badge = badges?.[section.id] ?? 0;
-                  const badgeLabel =
-                    badge > 0 ? t("nav.waitingCount", { label, count: badge }) : label;
-                  return (
-                    <button
-                      key={section.id}
-                      type="button"
-                      className={`shell-nav__item${isActive ? " shell-nav__item--active" : ""}`}
-                      aria-current={isActive ? "page" : undefined}
-                      aria-label={badgeLabel}
-                      // The sidebar collapses to icons on smaller tills; the tooltip keeps the name.
-                      title={badgeLabel}
-                      onClick={() => onNavigate(section.id)}
-                    >
-                      <Icon />
-                      <span>{label}</span>
-                      {badge > 0 ? (
-                        <span className="shell-nav__badge" aria-hidden="true">
-                          {badge > 99 ? "99+" : badge}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
-
-        <button
-          type="button"
-          className="shell-nav__item shell-nav__signout"
-          onClick={onSignOut}
-          disabled={signOutDisabled}
-          title={t("nav.signOut")}
-        >
-          <Icons.logout />
-          <span>{t("nav.signOut")}</span>
-        </button>
-      </aside>
-
-      <div className="shell-main">
-        <header className="shell-header">
-          {headerStart ? <div className="shell-header__start">{headerStart}</div> : null}
-          <div className="shell-header__actions">
-            {headerActions ? (
-              <div className="shell-header__section-actions">{headerActions}</div>
-            ) : null}
-            <UserMenu
-              userName={userName}
-              initial={initial}
-              themeLabel={theme === "dark" ? t("chrome.theme.toLight") : t("chrome.theme.toDark")}
-              themeIcon={theme === "dark" ? <Icons.sun /> : <Icons.moon />}
-              onToggleTheme={toggleTheme}
-              languageLabel={t("chrome.language")}
-              onToggleLanguage={toggleLang}
-              signOutLabel={t("nav.signOut")}
-              onSignOut={onSignOut}
-              signOutDisabled={signOutDisabled}
-              menuLabel={t("chrome.userMenu")}
-            />
-          </div>
-        </header>
-
-        <main className="shell-content">{children}</main>
       </div>
-    </div>
+    </ExportProvider>
   );
 }
 

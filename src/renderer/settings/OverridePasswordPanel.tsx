@@ -22,7 +22,7 @@ export function OverridePasswordPanel({ client }: { client: TenantCommerceClient
 
   const mismatch = confirm !== "" && confirm !== password;
   const ready =
-    username.trim() !== "" && isPosPinFormat(pin) && password.length >= 10 && confirm === password;
+    username.trim() !== "" && isPosPinFormat(pin) && password.length >= 4 && confirm === password;
 
   async function save() {
     if (!ready || busy) return;

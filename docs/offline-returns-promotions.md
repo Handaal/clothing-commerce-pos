@@ -1,5 +1,11 @@
 # Offline returns and promotions — deliberate deferral (offline-resilience gap 4)
 
+> **Historical design/plan.** The current scope is online-first POS with bounded emergency
+> offline cash sales. Earlier stock partitions, per-till grants, offline returns and reserved
+> voucher quotas are superseded/disabled by API ADR-042 section 13.
+> Read [current client work](current-client-work.md) and the API's current V1 state before
+> treating an item below as an enabled capability or unfinished requirement.
+
 This note records the engineering decision for the last item on the "gaps that still force the POS
 online" list: **returns and promotions while offline**. Both are intentionally **not** offered
 offline. This is an architectural boundary, not an unfinished feature — the sections below state the

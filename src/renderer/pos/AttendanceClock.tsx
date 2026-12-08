@@ -243,5 +243,5 @@ export function AttendanceClock({
 function formatClockInTime(iso: string, locale: string): string | null {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  return parsed.toLocaleTimeString(locale, { timeStyle: "short" });
 }

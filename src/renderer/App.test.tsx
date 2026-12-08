@@ -6,22 +6,33 @@ import type {
   PosQuoteResponse,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
-import { ApiHttpError, ApiNetworkError } from "@shifted/clothing-commerce-sdk";
-import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { ApiHttpError, ApiNetworkError, ReceiptDesignSchema } from "@shifted/clothing-commerce-sdk";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OfflineBridge } from "../shared/offline";
 import { PosApplication, type PosAuth } from "./App";
+import { announceCatalogChanged } from "./catalog/catalog-events";
 import type { CommerceClientFactory } from "./commerce/client";
 import { I18nProvider } from "./shell/i18n";
+import { ToastProvider } from "./shell/Toast";
 import { ThemeProvider } from "./shell/theme";
 
 // The navigation shell relies on the theme + i18n providers that main.tsx installs in production.
 function AllProviders({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
-      <I18nProvider>{children}</I18nProvider>
+      <I18nProvider>
+        <ToastProvider>{children}</ToastProvider>
+      </I18nProvider>
     </ThemeProvider>
   );
 }
@@ -151,6 +162,7 @@ function connectedFixture(
         discountTotalMinor: 0,
         totalMinor: gross,
         codeStatus: "none" as const,
+        manualDiscountMinor: 0,
         promotion: null,
       };
     });
@@ -167,6 +179,7 @@ function connectedFixture(
           displayName: "Dev Store",
           legalName: "Dev Store LLC",
           taxIdentifier: "EG-123456789",
+          receipt: ReceiptDesignSchema.parse({}),
         },
       },
       registers: [
@@ -467,6 +480,63 @@ describe("connected cashier application", () => {
     await waitFor(() => expect(fixture.auth.signOut).toHaveBeenCalledTimes(1));
   });
 
+  it("reloads the product grid in place when a product is created on this POS", async () => {
+    const fixture = connectedFixture();
+    render(<PosApplication auth={fixture.auth} clientFactory={fixture.clientFactory} />);
+    await screen.findByRole("heading", { name: "Products" });
+    expect(await screen.findByText("Linen Shirt")).toBeTruthy();
+    expect(screen.queryByText("Track Jacket")).toBeNull();
+
+    // A product is added (Inventory desk / Admin Mobile) after the register opened.
+    const listProducts = vi.mocked(fixture.tenantClient.listProducts);
+    const getProduct = vi.mocked(fixture.tenantClient.getProduct);
+    const linen = await getProduct("product-1");
+    listProducts.mockImplementation(
+      async () =>
+        ({
+          items: [
+            {
+              id: "product-1",
+              name: "Linen Shirt",
+              styleCode: "LS-1",
+              status: "active",
+              brandId: "brand-1",
+            },
+            {
+              id: "product-2",
+              name: "Track Jacket",
+              styleCode: "TJ-1",
+              status: "active",
+              brandId: "brand-1",
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }) as unknown as Awaited<ReturnType<TenantCommerceClient["listProducts"]>>,
+    );
+    getProduct.mockImplementation(async (productId: string) =>
+      productId === "product-2"
+        ? ({
+            product: {
+              id: "product-2",
+              name: "Track Jacket",
+              styleCode: "TJ-1",
+              status: "active",
+              brandId: "brand-1",
+            },
+            variants: [{ id: "variant-2", sku: "TJ-M", displayName: "M", status: "active" }],
+            options: [],
+            prices: [{ variantId: "variant-2", currency: "USD", amountMinor: 1100 }],
+          } as unknown as Awaited<ReturnType<TenantCommerceClient["getProduct"]>>)
+        : linen,
+    );
+
+    act(() => announceCatalogChanged());
+
+    expect(await screen.findByText("Track Jacket")).toBeTruthy();
+    // Quiet refresh: the existing grid never blanked into a loading state.
+    expect(screen.getByText("Linen Shirt")).toBeTruthy();
+  });
+
   it("automatically prepares offline selling for an online register", async () => {
     const fixture = connectedFixture();
     const offlineBridge = offlineEnablementFixture();
@@ -514,15 +584,12 @@ describe("connected cashier application", () => {
     payWithCash("60.00");
 
     expect(await screen.findByRole("heading", { name: "Order POS-0001" })).toBeTruthy();
-    expect(screen.getByText("Cash captured · Fulfilled")).toBeTruthy();
-    expect(screen.getByText("Completed")).toBeTruthy();
     // Configured business/branch identity is rendered on the receipt from POS context.
     expect(screen.getByText("Dev Store")).toBeTruthy();
-    expect(screen.getByText("Dev Store LLC")).toBeTruthy();
-    expect(screen.getByText("Tax ID: EG-123456789")).toBeTruthy();
+    expect(screen.getByText(/^Tax no. .*EG-123456789/)).toBeTruthy();
     expect(screen.getByText("Flagship Store")).toBeTruthy();
-    expect(screen.getByText("12 Nile Corniche")).toBeTruthy();
-    expect(screen.getByText("+20 2 1234 5678")).toBeTruthy();
+    expect(screen.getByText("12 Nile Corniche, Cairo")).toBeTruthy();
+    expect(screen.getByText(/\+20 2 1234 5678/)).toBeTruthy();
     expect(screen.getByText("Thank you for shopping with us!")).toBeTruthy();
     expect(fixture.createPosSale).toHaveBeenCalledWith({
       idempotencyKey: "sale-key-1",
@@ -600,6 +667,7 @@ function breakdown(
     discountTotalMinor: 0,
     totalMinor: gross,
     codeStatus: "none",
+    manualDiscountMinor: 0,
     promotion: null,
   };
   return { ...base, ...rest };
@@ -751,11 +819,64 @@ describe("connected POS promotions", () => {
     expect(submitted).toMatchObject({ expectedTotalMinor: 2099 });
     expect(submitted).not.toHaveProperty("promotionCode");
     // Receipt derives discount from the immutable sale: gross 2599 − net 2099 = 500.
-    expect(screen.getByText("Gross subtotal")).toBeTruthy();
-    expect(screen.getByText("Promotion discount")).toBeTruthy();
+    expect(screen.getByText("Subtotal")).toBeTruthy();
+    expect(screen.getByText("Discount")).toBeTruthy();
+    expect(screen.getByText(/-5\.00/)).toBeTruthy();
     // The sale response carries no applied-promotion identity, so the quote-derived name/code is
     // never rendered on the receipt — only the canonical discount amount is shown.
     expect(screen.queryByText(/Summer Sale/)).toBeNull();
+  });
+
+  it("applies an instant discount, quotes it on the server and sends it with the sale", async () => {
+    const posQuote = vi.fn<TenantCommerceClient["posQuote"]>(async (body) => {
+      const gross = body.lines.reduce((s, l) => s + l.quantity * UNIT, 0);
+      const off =
+        body.manualDiscount?.kind === "percentage"
+          ? Math.floor((gross * body.manualDiscount.percentBp) / 10000)
+          : 0;
+      return breakdown({ lines: body.lines, manualDiscountMinor: off, totalMinor: gross - off });
+    });
+    const createPosSale = vi
+      .fn<TenantCommerceClient["createPosSale"]>()
+      .mockResolvedValue(discountedReceipt(2599, 2340));
+    const fixture = connectedFixture({ posQuote, createPosSale });
+    render(
+      <PosApplication
+        auth={fixture.auth}
+        clientFactory={fixture.clientFactory}
+        salesGateway={fixture.salesGateway}
+      />,
+    );
+    await addOneAndReady();
+    fireEvent.change(await screen.findByLabelText("Instant discount"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply discount" }));
+    await waitFor(() =>
+      expect(posQuote).toHaveBeenLastCalledWith(
+        expect.objectContaining({ manualDiscount: { kind: "percentage", percentBp: 1000 } }),
+      ),
+    );
+    expect(await screen.findByText(/Instant discount \(10%\)/)).toBeTruthy();
+
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    payWithCash("30.00");
+    await screen.findByRole("heading", { name: "Order POS-0001" });
+    expect(createPosSale.mock.calls[0][0]).toMatchObject({
+      expectedTotalMinor: 2340,
+      manualDiscount: { kind: "percentage", percentBp: 1000 },
+    });
+  });
+
+  it("refuses an instant discount of zero or above 100%", async () => {
+    const fixture = connectedFixture({});
+    render(<PosApplication auth={fixture.auth} clientFactory={fixture.clientFactory} />);
+    await addOneAndReady();
+    fireEvent.change(await screen.findByLabelText("Instant discount"), {
+      target: { value: "150" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply discount" }));
+    expect(await screen.findByText(/Enter a discount above zero/)).toBeTruthy();
   });
 
   it("applies a valid entered code and threads it into the sale request", async () => {
@@ -961,7 +1082,7 @@ describe("connected POS promotions", () => {
 
     expect(
       await screen.findByText(
-        "This product's brand isn't available at the selected branch. Remove it or select another register.",
+        "This product's brand isn't available at the selected branch. Remove it or select another till.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Pricing is unavailable right now.")).toBeNull();

@@ -6,7 +6,7 @@ import type {
   ReturnEligibilityResponse,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OfflineBridge, OfflineReturnGrantView } from "../../shared/offline";
 import type {
   ReturnReply,
@@ -17,7 +17,6 @@ import type {
 import { formatMoney } from "../money";
 import { formatDateTime } from "../format";
 import { useI18n } from "../shell/i18n";
-import { Select } from "../shell/Select";
 import type { PosRegister } from "../pos/context";
 import { CONNECTION_REQUIRED, returnFailure, type ReturnIntent } from "./commands.mjs";
 
@@ -35,8 +34,22 @@ interface Props {
    */
   offline?: Pick<OfflineBridge, "prepareReturnGrant">;
 }
-type Selection = { quantity: string; reason: string; disposition: "restock" | "non_restock" };
+/** One item being returned: how many, why, and whether it goes back on the shelf. */
+type Selection = { quantity: number; reason: string; disposition: "restock" | "non_restock" };
 
+/** Quick reasons offered when the business has not configured its own list (free text still works). */
+const QUICK_REASON_KEYS = [
+  "returns.quick.size",
+  "returns.quick.changedMind",
+  "returns.quick.damaged",
+  "returns.quick.wrongItem",
+] as const;
+
+/**
+ * Returns & refunds, as a guided flow: 1 find the sale → 2 pick the items (how many, why, back to
+ * stock?) → 3 confirm → 4 refund. The durable main-process bridge still owns every write (idempotency
+ * key, crash recovery, exact replay); this component only organises the cashier's steps around it.
+ */
 export function ReturnDesk({
   client,
   health,
@@ -227,6 +240,31 @@ export function ReturnDesk({
       setPending(false);
     }
   }
+  const loadRecentSales = useCallback(
+    (cursor?: string) =>
+      read(async () => {
+        const next = await client.listOrders({
+          channel: "pos",
+          branchId: register.branchId,
+          status: "placed",
+          limit: 50,
+          ...(cursor ? { cursor } : {}),
+        });
+        setOrders((current) =>
+          cursor && current ? { ...next, items: [...current.items, ...next.items] } : next,
+        );
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is stable in behaviour (refs only)
+    [client, register.branchId],
+  );
+  // Recent till sales load by themselves as soon as the desk is connected and nothing is in progress.
+  const autoLoaded = useRef(false);
+  useEffect(() => {
+    if (!connected || !recoveryChecked || autoLoaded.current || orders !== null) return;
+    autoLoaded.current = true;
+    void loadRecentSales();
+  }, [connected, recoveryChecked, orders, loadRecentSales]);
+
   async function loadOrder(id: string) {
     const [detail, eligible, returns] = await Promise.all([
       client.getOrder(id),
@@ -240,7 +278,7 @@ export function ReturnDesk({
     setSelection({});
     setReview(false);
     setResult(null);
-    setReference("");
+    setReference(defaultReference());
     setCashConfirmed(false);
     setOfflineGrant(null);
     if (offline && eligible.eligible) {
@@ -259,41 +297,92 @@ export function ReturnDesk({
         .catch(() => setOfflineGrant(null));
     }
   }
+  function defaultReference() {
+    return t("returns.defaultReference", { register: register.registerName });
+  }
+  function startOver() {
+    if (activeWorkflow || pendingRef.current) return;
+    setOrder(null);
+    setEligibility(null);
+    setHistory([]);
+    setHistoryCursor(null);
+    setSelection({});
+    setReview(false);
+    setResult(null);
+    setReference("");
+    setCashConfirmed(false);
+    setOfflineGrant(null);
+    setError(null);
+    void loadRecentSales();
+  }
+
   const lines: ReturnIntent["lines"] =
     eligibility?.lines.flatMap((line) => {
       const item = selection[line.orderLineId];
-      return item
+      return item && item.quantity > 0
         ? [
             {
               orderLineId: line.orderLineId,
-              quantity: Number(item.quantity),
+              quantity: item.quantity,
               reason: item.reason.trim(),
               disposition: item.disposition,
             },
           ]
         : [];
     }) ?? [];
+  const reasonsOk = lines.every(
+    (line) =>
+      line.reason.length > 0 &&
+      line.reason.length <= 500 &&
+      (eligibility?.policy.allowedReasons == null ||
+        eligibility.policy.allowedReasons.includes(line.reason)),
+  );
   const valid =
-    eligibility?.eligible &&
+    !!eligibility?.eligible &&
     lines.length > 0 &&
     lines.length <= 100 &&
+    reasonsOk &&
     lines.every((line) => {
       const eligible = eligibility.lines.find((item) => item.orderLineId === line.orderLineId);
       return (
         Number.isSafeInteger(line.quantity) &&
         line.quantity > 0 &&
-        line.quantity <= (eligible?.eligibleQuantity ?? 0) &&
-        line.reason.length > 0 &&
-        line.reason.length <= 500 &&
-        (eligibility.policy.allowedReasons === null ||
-          eligibility.policy.allowedReasons.includes(line.reason))
+        line.quantity <= (eligible?.eligibleQuantity ?? 0)
       );
     });
   const restock = lines.some((line) => line.disposition === "restock");
+  const unitsChosen = lines.reduce((sum, line) => sum + line.quantity, 0);
+
+  // A guide figure only: the paid share of each line (order total net of delivery ÷ gross of lines).
+  // The server works out the exact refund when the return is accepted.
+  const estimatedRefund = (() => {
+    if (!order || !eligibility) return 0;
+    const gross = order.lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
+    const paid = order.header.totalMinor - (order.header.deliveryFeeMinor ?? 0);
+    const ratio = gross > 0 ? Math.min(1, paid / gross) : 1;
+    const raw = lines.reduce((sum, line) => {
+      const eligible = eligibility.lines.find((item) => item.orderLineId === line.orderLineId);
+      return sum + (eligible ? eligible.unitPriceMinor * line.quantity : 0);
+    }, 0);
+    return Math.min(Math.round(raw * ratio), eligibility.maxRefundableMinor);
+  })();
+
   function update(id: string, change: Partial<Selection>) {
-    setSelection((current) => ({ ...current, [id]: { ...current[id], ...change } as Selection }));
+    setSelection((current) => {
+      const base: Selection = current[id] ?? { quantity: 0, reason: "", disposition: "restock" };
+      return { ...current, [id]: { ...base, ...change } };
+    });
     setReview(false);
   }
+  function setQuantity(id: string, quantity: number, max: number) {
+    update(id, { quantity: Math.max(0, Math.min(max, Math.floor(quantity) || 0)) });
+  }
+  function pickReason(id: string, reason: string) {
+    // A damaged/faulty item should not go back on the shelf by default.
+    const damaged = reason === t("returns.quick.damaged") || /damag|fault|defect/i.test(reason);
+    update(id, { reason, ...(damaged ? { disposition: "non_restock" as const } : {}) });
+  }
+
   async function submit(kind: "create" | "settle") {
     if (
       !bridge ||
@@ -335,67 +424,139 @@ export function ReturnDesk({
       setPending(false);
     }
   }
-  function itemName(lineNumber: number) {
+  function itemLabel(lineNumber: number) {
     const item = order?.lines.find((line) => line.lineNumber === lineNumber);
     return item ? `${item.productName} · ${item.sku}` : t("returns.orderLine", { n: lineNumber });
   }
   function disposition(value: "restock" | "non_restock") {
-    return value === "restock" ? t("orders.restock") : t("orders.nonRestock");
+    return value === "restock" ? t("returns.backToStockShort") : t("returns.notBackToStockShort");
   }
-  function receipt(value: ReturnDetailResponse) {
+  function methodLabel(method: string) {
+    const key = `returns.methodName.${method}`;
+    const label = t(key);
+    return label === key ? method : label;
+  }
+  function refundStatusLabel(status: string) {
+    const key = `returns.refundStatus.${status}`;
+    const label = t(key);
+    return label === key ? status : label;
+  }
+
+  const filteredOrders = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const digits = needle.replace(/\D/g, "");
+    return (orders?.items ?? []).filter((item) => {
+      if (!needle) return true;
+      if (item.orderNumber.toLowerCase().includes(needle)) return true;
+      if ((item.customerName ?? "").toLowerCase().includes(needle)) return true;
+      return digits.length >= 3 && (item.customerPhone ?? "").replace(/\D/g, "").includes(digits);
+    });
+  }, [orders, query]);
+
+  const step: 1 | 2 | 3 | 4 = result ? 4 : review ? 3 : order && eligibility ? 2 : 1;
+
+  function receipt(value: ReturnDetailResponse, compact = false) {
     return (
-      <article className="return-result" key={value.id}>
-        <h3>
-          {t("returns.accepted", {
-            number: order?.header.orderNumber ?? workflow?.orderReference ?? "",
-          })}
-        </h3>
-        <p>{t("returns.referenceNote")}</p>
-        <p>
-          {t("returns.timestamp")} <time dateTime={value.createdAt}>{value.createdAt}</time>
-        </p>
-        <ul>
+      <article
+        className={`return-receipt${compact ? " return-receipt--compact" : ""}`}
+        key={value.id}
+      >
+        <header className="return-receipt__head">
+          <div>
+            <h3>
+              {t("returns.accepted", {
+                number: order?.header.orderNumber ?? workflow?.orderReference ?? "",
+              })}
+            </h3>
+            <time dateTime={value.createdAt}>{formatDateTime(value.createdAt, locale)}</time>
+          </div>
+          <span className={`return-status return-status--${value.refund.status}`}>
+            {t("returns.refundStatus", {
+              amount: formatMoney(value.refund.amountMinor, value.refund.currency, locale),
+              status: refundStatusLabel(value.refund.status),
+            })}
+          </span>
+        </header>
+        <ul className="return-receipt__lines">
           {value.lines.map((line) => (
             <li key={line.orderLineId}>
-              {itemName(line.lineNumber)} · {t("returns.quantityShort", { q: line.quantity })} ·{" "}
-              {disposition(line.disposition)} · {line.reason} ·{" "}
-              {formatMoney(line.amountMinor, value.currency, locale)}
+              <span>
+                {itemLabel(line.lineNumber)} × {line.quantity}
+              </span>
+              <span className="return-receipt__meta">
+                {line.reason} · {disposition(line.disposition)}
+              </span>
+              <strong>{formatMoney(line.amountMinor, value.currency, locale)}</strong>
             </li>
           ))}
         </ul>
-        <p>
-          <strong>
-            {t("returns.refundStatus", {
-              amount: formatMoney(value.refund.amountMinor, value.refund.currency, locale),
-              status: value.refund.status,
-            })}
-          </strong>
-        </p>
-        <p>
-          {t("returns.method", { method: value.refund.method })}
-          {value.refund.settledAt
-            ? ` · ${t("returns.settledAt", { when: value.refund.settledAt })}`
-            : ""}
-        </p>
-        {value.refund.status === "pending" ? (
-          <p>
-            {t("returns.settlementOwed")}
-            {value.refund.method === "electronic" ? ` ${t("returns.electronicNote")}` : ""}
+        {!compact ? (
+          <p className="return-receipt__note">
+            {t("returns.method", { method: methodLabel(value.refund.method) })}
+            {value.refund.settledAt
+              ? ` · ${t("returns.settledAt", { when: formatDateTime(value.refund.settledAt, locale) })}`
+              : ""}
+            {value.refund.status === "pending" ? ` · ${t("returns.settlementOwed")}` : ""}
+            {value.refund.status === "pending" && value.refund.method === "electronic"
+              ? ` ${t("returns.electronicNote")}`
+              : ""}
+            {value.refund.status === "failed" ? ` ${t("returns.failedNote")}` : ""}
           </p>
         ) : null}
-        {value.refund.status === "failed" ? <p>{t("returns.failedNote")}</p> : null}
       </article>
     );
   }
 
+  const stepLabels = [
+    t("returns.step.find"),
+    t("returns.step.items"),
+    t("returns.step.confirm"),
+    t("returns.step.refund"),
+  ];
+
   return (
-    <section className="returns-panel" aria-label={t("returns.ariaLabel")}>
-      <h2>{t("pos.returns")}</h2>
-      <p role="status">{connected ? t("returns.connectedAvailable") : CONNECTION_REQUIRED}</p>
-      {error ? <p role="alert">{error}</p> : null}
-      {!bridge ? <p role="alert">{t("returns.noDurable")}</p> : null}
+    <section className="returns-panel returns-flow" aria-label={t("returns.ariaLabel")}>
+      <header className="returns-flow__head">
+        <div>
+          <h2>{t("returns.title")}</h2>
+          <p className="returns-flow__sub">{t("returns.subtitle")}</p>
+        </div>
+        <span
+          className={`returns-conn ${connected ? "returns-conn--on" : "returns-conn--off"}`}
+          role="status"
+        >
+          {connected ? t("returns.connectedAvailable") : CONNECTION_REQUIRED}
+        </span>
+      </header>
+
+      <ol className="returns-steps" aria-label={t("returns.stepsLabel")}>
+        {stepLabels.map((label, index) => {
+          const n = index + 1;
+          return (
+            <li
+              key={label}
+              className={n === step ? "is-current" : n < step ? "is-done" : undefined}
+              aria-current={n === step ? "step" : undefined}
+            >
+              <span className="returns-steps__n">{n < step ? "✓" : n}</span>
+              {label}
+            </li>
+          );
+        })}
+      </ol>
+
+      {error ? (
+        <p className="notice notice--warning" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {!bridge ? (
+        <p className="notice notice--warning" role="alert">
+          {t("returns.noDurable")}
+        </p>
+      ) : null}
       {!recoveryChecked || uncertain ? (
-        <div className="return-review">
+        <div className="returns-banner">
           <p>{t("returns.confirmingPrev")}</p>
           <button
             className="button"
@@ -407,9 +568,13 @@ export function ReturnDesk({
         </div>
       ) : null}
       {workflow?.stage === "return_acknowledged" ? (
-        <div className="return-review">
+        <div className="returns-banner">
           <p>{t("returns.prevAcknowledged", { ref: workflow.orderReference })}</p>
-          <button disabled={!connected || pending} onClick={() => void finishWorkflow()}>
+          <button
+            className="button button--quiet"
+            disabled={!connected || pending}
+            onClick={() => void finishWorkflow()}
+          >
             {workflow.result?.refund.status === "pending"
               ? t("returns.finishPending")
               : t("returns.finishAck")}
@@ -417,206 +582,273 @@ export function ReturnDesk({
         </div>
       ) : null}
       {result && (!order || !eligibility) ? receipt(result) : null}
-      <fieldset disabled={!connected || locked || activeWorkflow}>
-        <legend>{t("returns.findOrder")}</legend>
-        <button
-          className="button"
-          onClick={() =>
-            void read(async () =>
-              setOrders(
-                await client.listOrders({
-                  channel: "pos",
-                  branchId: register.branchId,
-                  status: "placed",
-                  limit: 50,
-                }),
-              ),
-            )
-          }
-        >
-          {t("returns.loadConnected")}
-        </button>
-        <label>
-          {t("returns.filterLabel")}
-          <input value={query} onChange={(event) => setQuery(event.target.value)} />
-        </label>
-        <p>{t("returns.ordersFrom", { branch: register.branchName })}</p>
-        {orders?.items
-          .filter((item) => item.orderNumber.toLowerCase().includes(query.trim().toLowerCase()))
-          .map((item) => (
+
+      {/* ── Step 1: find the sale ─────────────────────────────────────────────── */}
+      {step === 1 ? (
+        <fieldset className="returns-card" disabled={!connected || locked || activeWorkflow}>
+          <legend>{t("returns.findOrder")}</legend>
+          <label className="returns-search">
+            <span className="visually-hidden">{t("returns.filterLabel")}</span>
+            <input
+              className="search-input"
+              type="search"
+              placeholder={t("returns.searchPlaceholder")}
+              aria-label={t("returns.filterLabel")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <p className="returns-hint">{t("returns.ordersFrom", { branch: register.branchName })}</p>
+          {orders === null ? (
+            <button className="button" onClick={() => void loadRecentSales()}>
+              {t("returns.loadConnected")}
+            </button>
+          ) : null}
+          <ul className="returns-orders" aria-label={t("returns.recentSales")}>
+            {filteredOrders.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="returns-order"
+                  onClick={() => void read(() => loadOrder(item.id))}
+                >
+                  <span className="returns-order__no">
+                    {t("receipt.order", { number: item.orderNumber })} ·{" "}
+                    {formatMoney(item.totalMinor, item.currency, locale)}
+                  </span>
+                  <span className="returns-order__meta">
+                    {formatDateTime(item.placedAt, locale)}
+                    {item.customerName ? ` · ${item.customerName}` : ""}
+                    {item.customerPhone ? ` · ${item.customerPhone}` : ""}
+                  </span>
+                  <span className="returns-order__go" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {orders && filteredOrders.length === 0 ? (
+            <p className="returns-hint">{t("returns.noMatchLoaded")}</p>
+          ) : null}
+          {orders?.pageInfo.hasMore ? (
             <button
               className="button button--quiet"
-              key={item.id}
-              onClick={() => void read(() => loadOrder(item.id))}
+              onClick={() => void loadRecentSales(orders.pageInfo.nextCursor ?? undefined)}
             >
-              {t("receipt.order", { number: item.orderNumber })} ·{" "}
-              {formatMoney(item.totalMinor, item.currency, locale)} ·{" "}
-              {formatDateTime(item.placedAt, locale)}
+              {t("returns.loadMoreOrders")}
             </button>
-          ))}
-        {orders &&
-        !orders.items.some((item) =>
-          item.orderNumber.toLowerCase().includes(query.trim().toLowerCase()),
-        ) ? (
-          <p>{t("returns.noMatchLoaded")}</p>
-        ) : null}
-        {orders?.pageInfo.hasMore ? (
-          <button
-            onClick={() =>
-              void read(async () => {
-                const next = await client.listOrders({
-                  channel: "pos",
-                  branchId: register.branchId,
-                  status: "placed",
-                  limit: 50,
-                  cursor: orders.pageInfo.nextCursor ?? undefined,
-                });
-                setOrders({ ...next, items: [...orders.items, ...next.items] });
-              })
-            }
-          >
-            {t("returns.loadMoreOrders")}
-          </button>
-        ) : null}
-      </fieldset>
+          ) : null}
+        </fieldset>
+      ) : null}
+
       {order && eligibility ? (
         <>
-          <h3>{t("returns.originalOrder", { number: order.header.orderNumber })}</h3>
-          <p>
-            {t("returns.serverEligibility")}{" "}
-            {eligibility.eligible ? t("returns.eligible") : t("returns.notEligible")}
-            {eligibility.reason ? ` · ${eligibility.reason}` : ""}
-          </p>
-          <p>
-            {t("returns.maxRefundable", {
-              amount: formatMoney(eligibility.maxRefundableMinor, eligibility.currency, locale),
-            })}
-          </p>
+          {/* Order summary, shown on steps 2–4 */}
+          <div className="returns-order-card">
+            <div>
+              <h3>{t("returns.originalOrder", { number: order.header.orderNumber })}</h3>
+              <p className="returns-hint">
+                {formatDateTime(order.header.placedAt, locale)} ·{" "}
+                {formatMoney(order.header.totalMinor, order.header.currency, locale)}
+                {eligibility.policy.windowDays !== null
+                  ? ` · ${t("returns.windowDays", { days: eligibility.policy.windowDays })}`
+                  : ""}
+              </p>
+            </div>
+            <div className="returns-order-card__side">
+              <span
+                className={`return-status ${eligibility.eligible ? "return-status--succeeded" : "return-status--failed"}`}
+              >
+                {eligibility.eligible ? t("returns.eligible") : t("returns.notEligible")}
+              </span>
+              {!result ? (
+                <button
+                  className="button button--quiet"
+                  disabled={locked || activeWorkflow}
+                  onClick={startOver}
+                >
+                  {t("returns.changeSale")}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {!eligibility.eligible && eligibility.reason ? (
+            <p className="notice notice--warning">{eligibility.reason}</p>
+          ) : null}
           {offlineGrant && offlineGrant.orderId === order.header.id ? (
-            <p role="status">
+            <p className="returns-hint" role="status">
               {t("offlineReturns.prepared", {
                 when: formatDateTime(offlineGrant.expiresAt, locale),
               })}
             </p>
           ) : null}
-          <button
-            disabled={!connected || locked || activeWorkflow}
-            onClick={() => void read(() => loadOrder(order.header.id))}
-          >
-            {t("returns.refreshEligibility")}
-          </button>
-          {!result ? (
+
+          {/* ── Step 2: pick the items ───────────────────────────────────────── */}
+          {step === 2 ? (
             <>
               <fieldset
-                disabled={!connected || locked || activeWorkflow || review || !eligibility.eligible}
+                className="returns-card"
+                disabled={!connected || locked || activeWorkflow || !eligibility.eligible}
               >
                 <legend>{t("returns.selectItems")}</legend>
-                {eligibility.lines.map((line) => {
-                  const selected = selection[line.orderLineId];
-                  return (
-                    <div className="return-line" key={line.orderLineId}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={!!selected}
-                          disabled={line.eligibleQuantity === 0}
-                          onChange={(event) => {
-                            if (event.target.checked)
-                              update(line.orderLineId, {
-                                quantity: "1",
-                                reason: "",
-                                disposition: "non_restock",
-                              });
-                            else
-                              setSelection((current) => {
-                                const copy = { ...current };
-                                delete copy[line.orderLineId];
-                                return copy;
-                              });
-                          }}
-                        />
-                        {itemName(line.lineNumber)}
-                      </label>
-                      <p>
-                        {t("returns.lineInfo", {
-                          purchased: line.purchasedQuantity,
-                          returned: line.returnedQuantity,
-                          eligible: line.eligibleQuantity,
-                          amount: formatMoney(line.unitPriceMinor, eligibility.currency, locale),
-                        })}
-                      </p>
-                      {selected ? (
-                        <div className="return-fields">
-                          <label>
-                            {t("returns.quantityFor", { n: line.lineNumber })}
-                            <input
-                              type="number"
-                              min="1"
-                              max={line.eligibleQuantity}
-                              step="1"
-                              value={selected.quantity}
-                              onChange={(event) =>
-                                update(line.orderLineId, { quantity: event.target.value })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("returns.reasonFor", { n: line.lineNumber })}
-                            {eligibility.policy.allowedReasons !== null ? (
-                              <Select
-                                ariaLabel={t("returns.reasonFor", { n: line.lineNumber })}
-                                placeholder={t("returns.chooseReason")}
-                                value={selected.reason}
-                                onChange={(value) => update(line.orderLineId, { reason: value })}
-                                options={eligibility.policy.allowedReasons.map((reason) => ({
-                                  value: reason,
-                                  label: reason,
-                                }))}
-                              />
-                            ) : (
+                <p className="returns-hint">{t("returns.selectItemsHint")}</p>
+                <div className="returns-items">
+                  {eligibility.lines.map((line) => {
+                    const selected = selection[line.orderLineId];
+                    const quantity = selected?.quantity ?? 0;
+                    const max = line.eligibleQuantity;
+                    const reasons = eligibility.policy.allowedReasons;
+                    return (
+                      <div
+                        className={`returns-item${quantity > 0 ? " is-picked" : ""}${max === 0 ? " is-done" : ""}`}
+                        key={line.orderLineId}
+                      >
+                        <div className="returns-item__top">
+                          <div>
+                            <strong className="returns-item__name">
+                              {itemLabel(line.lineNumber)}
+                            </strong>
+                            <span className="returns-item__meta">
+                              {t("returns.lineInfoShort", {
+                                purchased: line.purchasedQuantity,
+                                returned: line.returnedQuantity,
+                                amount: formatMoney(
+                                  line.unitPriceMinor,
+                                  eligibility.currency,
+                                  locale,
+                                ),
+                              })}
+                            </span>
+                          </div>
+                          {max === 0 ? (
+                            <span className="returns-item__meta">{t("returns.allReturned")}</span>
+                          ) : (
+                            <div className="returns-stepper">
+                              <button
+                                type="button"
+                                aria-label={t("returns.fewer", { n: line.lineNumber })}
+                                disabled={quantity <= 0}
+                                onClick={() => setQuantity(line.orderLineId, quantity - 1, max)}
+                              >
+                                −
+                              </button>
                               <input
-                                maxLength={500}
-                                value={selected.reason}
+                                type="number"
+                                min="0"
+                                max={max}
+                                step="1"
+                                inputMode="numeric"
+                                aria-label={t("returns.quantityFor", { n: line.lineNumber })}
+                                value={quantity}
                                 onChange={(event) =>
-                                  update(line.orderLineId, { reason: event.target.value })
+                                  setQuantity(line.orderLineId, Number(event.target.value), max)
                                 }
                               />
-                            )}
-                          </label>
-                          <label>
-                            {t("returns.dispositionFor", { n: line.lineNumber })}
-                            <Select<Selection["disposition"]>
-                              ariaLabel={t("returns.dispositionFor", { n: line.lineNumber })}
-                              value={selected.disposition}
-                              onChange={(disposition) => update(line.orderLineId, { disposition })}
-                              options={[
-                                {
-                                  value: "non_restock",
-                                  label: t("returns.nonRestockOption"),
-                                },
-                                {
-                                  value: "restock",
-                                  label: t("returns.restockOption"),
-                                },
-                              ]}
-                            />
-                          </label>
+                              <button
+                                type="button"
+                                aria-label={t("returns.more", { n: line.lineNumber })}
+                                disabled={quantity >= max}
+                                onClick={() => setQuantity(line.orderLineId, quantity + 1, max)}
+                              >
+                                +
+                              </button>
+                              <span className="returns-item__of">
+                                {t("returns.ofEligible", { n: max })}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </fieldset>
-              {restock ? (
-                <p>
-                  {t("returns.restockDestination", {
-                    location: register.defaultInventoryLocationName,
+                        {quantity > 0 && selected ? (
+                          <div className="returns-item__details">
+                            <div
+                              className="returns-chips"
+                              role={reasons !== null ? "radiogroup" : "group"}
+                              aria-label={
+                                reasons !== null
+                                  ? t("returns.reasonFor", { n: line.lineNumber })
+                                  : t("returns.quickReasons")
+                              }
+                            >
+                              {(reasons ?? QUICK_REASON_KEYS.map((key) => t(key))).map((reason) => (
+                                <button
+                                  type="button"
+                                  key={reason}
+                                  role={reasons !== null ? "radio" : undefined}
+                                  aria-checked={
+                                    reasons !== null ? selected.reason === reason : undefined
+                                  }
+                                  aria-pressed={
+                                    reasons === null ? selected.reason === reason : undefined
+                                  }
+                                  className={`returns-chip${selected.reason === reason ? " is-active" : ""}`}
+                                  onClick={() => pickReason(line.orderLineId, reason)}
+                                >
+                                  {reason}
+                                </button>
+                              ))}
+                            </div>
+                            {reasons === null ? (
+                              <input
+                                className="returns-reason-input"
+                                maxLength={500}
+                                placeholder={t("returns.reasonPlaceholder")}
+                                aria-label={t("returns.reasonFor", { n: line.lineNumber })}
+                                value={selected.reason}
+                                onChange={(event) =>
+                                  pickReason(line.orderLineId, event.target.value)
+                                }
+                              />
+                            ) : null}
+                            <label className="returns-toggle">
+                              <input
+                                type="checkbox"
+                                aria-label={t("returns.dispositionFor", { n: line.lineNumber })}
+                                checked={selected.disposition === "restock"}
+                                onChange={(event) =>
+                                  update(line.orderLineId, {
+                                    disposition: event.target.checked ? "restock" : "non_restock",
+                                  })
+                                }
+                              />
+                              <span>
+                                <strong>{t("returns.backToStock")}</strong>
+                                <small>
+                                  {selected.disposition === "restock"
+                                    ? t("returns.backToStockOn", {
+                                        location: register.defaultInventoryLocationName,
+                                      })
+                                    : t("returns.backToStockOff")}
+                                </small>
+                              </span>
+                            </label>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
                   })}
-                </p>
-              ) : (
-                <p>{t("returns.nonRestockNote")}</p>
-              )}
-              {!review ? (
+                </div>
+              </fieldset>
+              <div className="returns-footer">
+                <div>
+                  <strong>
+                    {unitsChosen === 0
+                      ? t("returns.nothingPicked")
+                      : t("returns.pickedCount", { n: unitsChosen })}
+                  </strong>
+                  {unitsChosen > 0 ? (
+                    <span className="returns-hint">
+                      {t("returns.estimatedRefund", {
+                        amount: formatMoney(estimatedRefund, eligibility.currency, locale),
+                      })}
+                    </span>
+                  ) : null}
+                  {unitsChosen > 0 && !reasonsOk ? (
+                    <span className="returns-hint returns-hint--warn">
+                      {t("returns.reasonMissing")}
+                    </span>
+                  ) : null}
+                </div>
                 <button
                   className="button"
                   disabled={!connected || locked || !valid}
@@ -624,36 +856,65 @@ export function ReturnDesk({
                 >
                   {t("returns.reviewReturn")}
                 </button>
-              ) : (
-                <div className="return-review">
-                  <h3>{t("returns.confirmReceived")}</h3>
-                  <ul>
-                    {lines.map((line) => (
-                      <li key={line.orderLineId}>
-                        {itemName(
-                          eligibility.lines.find((item) => item.orderLineId === line.orderLineId)!
-                            .lineNumber,
-                        )}{" "}
-                        · {t("returns.quantityShort", { q: line.quantity })} ·{" "}
-                        {disposition(line.disposition)} · {line.reason}
-                      </li>
-                    ))}
-                  </ul>
-                  <p>{t("returns.confirmNote")}</p>
-                  <button disabled={!connected || locked} onClick={() => setReview(false)}>
-                    {t("returns.editReturn")}
-                  </button>
-                  <button
-                    className="button"
-                    disabled={!connected || locked || activeWorkflow || !valid}
-                    onClick={() => void submit("create")}
-                  >
-                    {t("returns.confirmReturn")}
-                  </button>
-                </div>
-              )}
+              </div>
             </>
-          ) : (
+          ) : null}
+
+          {/* ── Step 3: confirm ──────────────────────────────────────────────── */}
+          {step === 3 ? (
+            <div className="returns-card returns-review">
+              <h3>{t("returns.confirmReceived")}</h3>
+              <ul className="return-receipt__lines">
+                {lines.map((line) => {
+                  const eligible = eligibility.lines.find(
+                    (item) => item.orderLineId === line.orderLineId,
+                  )!;
+                  return (
+                    <li key={line.orderLineId}>
+                      <span>
+                        {itemLabel(eligible.lineNumber)} × {line.quantity}
+                      </span>
+                      <span className="return-receipt__meta">
+                        {line.reason} · {disposition(line.disposition)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="returns-total">
+                {t("returns.estimatedRefund", {
+                  amount: formatMoney(estimatedRefund, eligibility.currency, locale),
+                })}
+              </p>
+              <p className="returns-hint">
+                {restock
+                  ? t("returns.restockDestination", {
+                      location: register.defaultInventoryLocationName,
+                    })
+                  : t("returns.nonRestockNote")}
+              </p>
+              <p className="returns-hint">{t("returns.confirmNote")}</p>
+              <div className="returns-actions">
+                <button
+                  className="button button--quiet"
+                  disabled={!connected || locked}
+                  onClick={() => setReview(false)}
+                >
+                  {t("returns.editReturn")}
+                </button>
+                <button
+                  className="button"
+                  disabled={!connected || locked || activeWorkflow || !valid}
+                  onClick={() => void submit("create")}
+                >
+                  {t("returns.confirmReturn")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* ── Step 4: refund ───────────────────────────────────────────────── */}
+          {step === 4 && result ? (
             <>
               {receipt(result)}
               {result.refund.status === "pending" &&
@@ -661,9 +922,9 @@ export function ReturnDesk({
               eligibility.policy.manualRefundsEnabled &&
               (eligibility.policy.maxManualRefundMinor === null ||
                 result.refund.amountMinor <= eligibility.policy.maxManualRefundMinor) ? (
-                <div className="return-settlement">
+                <div className="returns-card return-settlement">
                   <h3>{t("returns.recordCashRefund")}</h3>
-                  <p>
+                  <p className="returns-handback">
                     {t("returns.handBackNote", {
                       amount: formatMoney(
                         result.refund.amountMinor,
@@ -681,14 +942,14 @@ export function ReturnDesk({
                       onChange={(event) => setReference(event.target.value)}
                     />
                   </label>
-                  <label>
+                  <label className="returns-toggle">
                     <input
                       type="checkbox"
                       checked={cashConfirmed}
                       disabled={locked}
                       onChange={(event) => setCashConfirmed(event.target.checked)}
                     />
-                    {t("returns.cashAttest")}
+                    <span>{t("returns.cashAttest")}</span>
                   </label>
                   <button
                     className="button"
@@ -701,53 +962,64 @@ export function ReturnDesk({
                   </button>
                 </div>
               ) : null}
-              <button
-                disabled={!connected || locked}
-                onClick={() => void read(async () => setResult(await client.getReturn(result.id)))}
-              >
-                {t("returns.refreshResult")}
-              </button>
-            </>
-          )}
-          <details>
-            <summary>{t("returns.previousReturns")}</summary>
-            {history.map(receipt)}
-            {historyCursor ? (
-              <button
-                disabled={!connected || locked}
-                onClick={() =>
-                  void read(async () => {
-                    const next = await client.listReturns(order.header.id, {
-                      cursor: historyCursor,
-                    });
-                    setHistory((current) => [...current, ...next.items]);
-                    setHistoryCursor(next.pageInfo.nextCursor);
-                  })
-                }
-              >
-                {t("returns.loadMoreReturns")}
-              </button>
-            ) : null}
-            {history.length === 0 ? <p>{t("returns.noPrevious")}</p> : null}
-          </details>
-          {history.length > 0 && !result ? (
-            <fieldset disabled={!connected || locked || activeWorkflow}>
-              <legend>{t("returns.openPrevious")}</legend>
-              {history.map((item) => (
+              <div className="returns-actions">
                 <button
-                  key={item.id}
-                  onClick={() => {
-                    setResult(item);
-                    setReference("");
-                    setCashConfirmed(false);
-                  }}
+                  className="button button--quiet"
+                  disabled={!connected || locked}
+                  onClick={() =>
+                    void read(async () => setResult(await client.getReturn(result.id)))
+                  }
                 >
-                  {formatDateTime(item.createdAt, locale)} ·{" "}
-                  {formatMoney(item.refund.amountMinor, item.refund.currency, locale)} ·{" "}
-                  {item.refund.status}
+                  {t("returns.refreshResult")}
                 </button>
+                <button className="button" disabled={locked || activeWorkflow} onClick={startOver}>
+                  {t("returns.newReturn")}
+                </button>
+              </div>
+            </>
+          ) : null}
+
+          {history.length > 0 ? (
+            <details className="returns-history">
+              <summary>
+                {t("returns.previousReturns")} ({history.length})
+              </summary>
+              {history.map((item) => (
+                <div key={item.id} className="returns-history__item">
+                  {receipt(item, true)}
+                  {!result ? (
+                    <button
+                      className="button button--quiet"
+                      disabled={!connected || locked || activeWorkflow}
+                      onClick={() => {
+                        setResult(item);
+                        setReference(defaultReference());
+                        setCashConfirmed(false);
+                      }}
+                    >
+                      {t("returns.openPrevious")}
+                    </button>
+                  ) : null}
+                </div>
               ))}
-            </fieldset>
+              {historyCursor ? (
+                <button
+                  className="button button--quiet"
+                  disabled={!connected || locked}
+                  onClick={() =>
+                    void read(async () => {
+                      const next = await client.listReturns(order.header.id, {
+                        cursor: historyCursor,
+                      });
+                      setHistory((current) => [...current, ...next.items]);
+                      setHistoryCursor(next.pageInfo.nextCursor);
+                    })
+                  }
+                >
+                  {t("returns.loadMoreReturns")}
+                </button>
+              ) : null}
+            </details>
           ) : null}
         </>
       ) : null}

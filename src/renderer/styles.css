@@ -41,11 +41,18 @@
   --info-bg: #edf5ef;
   --info-border: #b8cfbf;
   --info-text: #31533f;
+  /* Order channel flags (kept apart from the status colours) */
+  --channel-online-bg: #e2ecfb;
+  --channel-online-text: #1d4f91;
+  --channel-pos-bg: #efe5f8;
+  --channel-pos-text: #6a2f93;
   /* Effects */
   --shadow: rgb(57 45 31 / 10%);
   --shadow-sm: 0 1px 2px rgb(57 45 31 / 7%);
   --shadow-md: 0 0.6rem 1.4rem -0.6rem rgb(57 45 31 / 22%);
   --ring: rgb(162 63 45 / 32%);
+  /* The one hover wash for rows, list items and quiet buttons: the theme accent, never a dark block. */
+  --hover-bg: color-mix(in srgb, var(--accent) 9%, transparent);
   --field-bg: #ffffff;
   --field-disabled-bg: #f1ece4;
   /* Motion */
@@ -144,6 +151,10 @@
   --info-bg: #15241d;
   --info-border: #2c4a3b;
   --info-text: #9fcbb4;
+  --channel-online-bg: #16263d;
+  --channel-online-text: #8dbcf5;
+  --channel-pos-bg: #2a1d38;
+  --channel-pos-text: #d0a6f2;
   /* Effects */
   --shadow: rgb(0 0 0 / 50%);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
@@ -164,9 +175,13 @@
 
 /* Arabic has no serif/sans editorial split like Latin, and Fraunces carries no Arabic glyphs — so in
    Arabic the display font becomes Cairo (bundled) instead of a Latin serif fallback. i18n sets
-   <html lang="ar">, which drives this. Body text already falls through to Cairo via --font-sans. */
+   <html lang="ar">, which drives this. Body text puts Cairo first too: with the Latin font first, the spaces
+   between Arabic words came from it and looked too narrow. Cairo has Latin letters and digits as well. */
 :root[lang="ar"] {
   --font-serif: "Cairo Variable", "Cairo", "Plus Jakarta Sans Variable", sans-serif;
+  --font-sans:
+    "Cairo Variable", "Cairo", "Plus Jakarta Sans Variable", Inter, ui-sans-serif, system-ui,
+    sans-serif;
 }
 
 /* ===================================================================
@@ -687,7 +702,7 @@ h3 {
   text-align: start;
 }
 .shell-user-menu__list button:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--hover-bg);
   color: var(--text);
 }
 .shell-user-menu__list button:disabled {
@@ -874,7 +889,7 @@ h3 {
     background 0.15s var(--ease);
 }
 .pin-key:hover {
-  background: var(--surface-raised);
+  background: var(--hover-bg);
 }
 .pin-key:active {
   transform: scale(0.96);
@@ -913,7 +928,7 @@ h3 {
 }
 .roster__item:hover {
   border-color: var(--accent);
-  background: var(--surface-raised);
+  background: var(--hover-bg);
 }
 .roster__name {
   font-weight: 600;
@@ -1252,6 +1267,21 @@ h3 {
   transform: scaleX(-1);
 }
 
+/* Date + hour + minute on one row (replaces the native datetime-local input). */
+.datetime-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.datetime-field .datepicker {
+  flex: 1 1 9rem;
+}
+.datetime-field .ui-select {
+  flex: 0 1 6rem;
+  min-width: 5rem;
+}
+
 /* ---------- DatePicker (custom, fully theme + palette aware; replaces native <input type=date>) --- */
 .datepicker {
   position: relative;
@@ -1280,7 +1310,8 @@ h3 {
     border-color 0.15s ease,
     box-shadow 0.15s ease;
 }
-.datepicker__trigger:hover {
+/* Disabled look (dimmed, not-allowed cursor) comes from the global button:disabled rule. */
+.datepicker__trigger:hover:not(:disabled) {
   border-color: var(--accent);
 }
 .datepicker--open .datepicker__trigger,
@@ -1314,11 +1345,11 @@ h3 {
   top: 0.28rem;
   border-top: 1.5px solid var(--text-faint);
 }
-.datepicker__trigger:hover .datepicker__icon,
+.datepicker__trigger:hover:not(:disabled) .datepicker__icon,
 .datepicker--open .datepicker__icon {
   border-color: var(--accent);
 }
-.datepicker__trigger:hover .datepicker__icon::before,
+.datepicker__trigger:hover:not(:disabled) .datepicker__icon::before,
 .datepicker--open .datepicker__icon::before {
   border-top-color: var(--accent);
 }
@@ -1635,10 +1666,10 @@ h3 {
   }
 }
 .staff-stat--accent {
-  border-color: var(--accent, #4f46e5);
+  border-color: var(--accent);
 }
 .staff-stat--accent strong {
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
 }
 /* Masked valuation figure: dimmed and letter-spaced so it reads clearly as withheld, not as data. */
 .staff-stat__hidden {
@@ -1665,11 +1696,11 @@ h3 {
     background 0.15s ease;
 }
 .staff-stat__eye:hover {
-  color: var(--accent, #4f46e5);
-  background: var(--surface-2, #f8f8fb);
+  color: var(--accent);
+  background: var(--hover-bg);
 }
 .staff-stat__eye:focus-visible {
-  outline: 2px solid var(--accent, #4f46e5);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .staff-card {
@@ -1723,7 +1754,15 @@ h3 {
   transition: background-color var(--t-fast) var(--ease);
 }
 .staff-table tbody tr:hover {
-  background: var(--surface-2);
+  background: var(--hover-bg);
+}
+.staff-table tbody tr > :first-child {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+.staff-table tbody tr > :last-child {
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
 }
 .staff-table th,
 .staff-table td {
@@ -1776,7 +1815,77 @@ h3 {
   color: var(--bad, #b91c1c);
 }
 .staff-table .accent {
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
+}
+
+/* Inventory stock levels. Out of stock (0 on hand): the whole row is greyed out. Running low
+   (1…the business's low-stock level): a warm amber tint plus a "Low" chip by the number. Both use theme
+   tokens, so the dark palettes follow automatically. */
+.staff-table tbody tr.stock-row--out {
+  background: color-mix(in srgb, var(--text-faint) 13%, transparent);
+}
+.staff-table tbody tr.stock-row--out:hover {
+  background: color-mix(in srgb, var(--text-faint) 20%, transparent);
+}
+.staff-table tbody tr.stock-row--out td,
+.staff-table tbody tr.stock-row--out td.muted,
+.staff-table tbody tr.stock-row--out td small,
+.staff-table tbody tr.stock-row--out td strong {
+  color: var(--text-faint);
+}
+.staff-table tbody tr.stock-row--low {
+  background: color-mix(in srgb, var(--warn-bg) 65%, transparent);
+}
+.staff-table tbody tr.stock-row--low:hover {
+  background: var(--warn-bg);
+}
+.stock-row--low .stock-onhand strong {
+  color: var(--warn-text);
+}
+.stock-onhand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.stock-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.stock-chip--low {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+.stock-chip--out {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+.stock-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem 0.9rem;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.stock-legend__threshold {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+.stock-legend__change {
+  padding: 0.3rem 0.8rem;
+  font-size: 0.78rem;
+  font-weight: 650;
 }
 .staff-actions {
   display: inline-flex;
@@ -1833,7 +1942,7 @@ h3 {
 }
 .row-action:hover:not(:disabled) {
   border-color: var(--border);
-  background: var(--surface-2);
+  background: var(--hover-bg);
   color: var(--text);
 }
 .row-action:disabled {
@@ -1896,7 +2005,7 @@ h3 {
   transition: background-color var(--t-fast) var(--ease);
 }
 .row-menu__item:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--hover-bg);
 }
 .row-menu__item:disabled {
   opacity: 0.5;
@@ -1911,7 +2020,7 @@ h3 {
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
   font: inherit;
   padding: 0;
 }
@@ -1941,6 +2050,23 @@ h3 {
 .pill--warn {
   background: var(--warn-bg);
   color: var(--warn-text);
+}
+.profit-loss {
+  color: var(--danger-text);
+}
+.profit-missing-cost {
+  margin: 0 0 0.75rem;
+  font-size: 0.85rem;
+}
+.pill--channel-online {
+  background: var(--channel-online-bg);
+  color: var(--channel-online-text);
+  font-weight: 600;
+}
+.pill--channel-pos {
+  background: var(--channel-pos-bg);
+  color: var(--channel-pos-text);
+  font-weight: 600;
 }
 .staff-empty {
   padding: 1.5rem;
@@ -2741,7 +2867,7 @@ h3 {
 }
 .pay-customer__suggestion:hover:not(:disabled),
 .pay-customer__suggestion:focus-visible {
-  background: var(--surface-2);
+  background: var(--hover-bg);
 }
 .pay-customer__suggestion span {
   color: var(--text-faint);
@@ -2941,33 +3067,6 @@ h3 {
   background: var(--good);
   font-size: 1.5rem;
 }
-.receipt-identity {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  margin-bottom: 1.25rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-dim);
-  font-size: 0.92rem;
-}
-.receipt-business-name {
-  font-size: 1.15rem;
-  color: var(--text);
-}
-.receipt-branch-name {
-  margin-top: 0.4rem;
-  font-weight: 650;
-  color: var(--text);
-}
-.receipt-footer {
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-  color: var(--text-dim);
-  font-size: 0.9rem;
-  white-space: pre-line;
-}
 .receipt-status {
   margin-top: 0.5rem;
   color: var(--good);
@@ -2975,25 +3074,6 @@ h3 {
 }
 .receipt-status--attention {
   color: var(--accent);
-}
-.receipt-lines {
-  margin: 1.5rem 0;
-  border-top: 1px solid var(--border);
-}
-.receipt-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid var(--border);
-  padding: 0.9rem 0;
-}
-.receipt-line div {
-  display: flex;
-  flex-direction: column;
-}
-.receipt-line span {
-  color: var(--text-faint);
-  font-size: 0.78rem;
 }
 .receipt-totals {
   display: grid;
@@ -3004,48 +3084,250 @@ h3 {
   display: flex;
   justify-content: space-between;
 }
-.receipt-discount {
-  color: var(--good);
+
+/* ---------- The receipt (receipt/ReceiptPaper.tsx) ----------
+   Black on white paper in every theme and palette: it shows what the thermal printer produces. */
+.receipt-paper {
+  --paper-size: 13.5px;
+  box-sizing: border-box;
+  width: 302px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 18px 14px 20px;
+  color: #000;
+  background: #fff;
+  font-family: "Plus Jakarta Sans Variable", "Cairo Variable", "Segoe UI", Tahoma, sans-serif;
+  font-size: var(--paper-size);
+  font-weight: 500;
+  line-height: 1.36;
+  font-variant-numeric: tabular-nums;
 }
-.receipt-change {
-  border-top: 1px solid var(--border);
-  padding-top: 0.65rem;
-  color: var(--good);
-  font-size: 1.1rem;
+.receipt-paper--58 {
+  --paper-size: 12px;
+  width: 219px;
+  padding-inline: 8px;
 }
-.receipt-total-due {
-  border-top: 1px solid var(--border);
-  padding-top: 0.65rem;
-  font-size: 1.15rem;
+.receipt-paper__logo {
+  display: block;
+  width: auto;
+  height: 64px;
+  margin: 0 auto 8px;
 }
-.receipt-total-due strong {
-  font-family: var(--font-serif);
+.receipt-paper p {
+  margin: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.receipt-paper hr {
+  height: 0;
+  margin: 9px 0;
+  border: 0;
+  border-top: 1.5px dashed #000;
+}
+.receipt-paper__pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.receipt-paper__pair > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.receipt-paper__pair > span:last-child:not(:first-child) {
+  flex: none;
+  max-width: 70%;
+}
+.receipt-paper__sm {
+  font-size: 0.85em;
+}
+.receipt-paper__lg {
+  font-size: 1.36em;
+}
+.receipt-paper__xl {
+  font-size: 1.68em;
+  line-height: 1.25;
+}
+.receipt-paper__bold {
+  font-weight: 800;
+}
+.receipt-paper__barcode {
+  display: block;
+  max-width: 100%;
+  height: 40px;
+  margin: 8px auto 6px;
+}
+/* On screen the paper lies on a soft tray. */
+.receipt-roll {
+  max-height: min(62vh, 46rem);
+  margin: 1rem 0;
+  padding: 1rem;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  overflow-y: auto;
+}
+.receipt-roll .receipt-paper,
+.receipt-settings__preview .receipt-paper {
+  border-radius: 3px;
+  box-shadow: var(--shadow-md);
+}
+.receipt-card--sale {
+  width: min(30rem, 100%);
+  padding: 1.75rem;
+}
+.receipt-done {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.receipt-done .success-mark {
+  flex: none;
+  margin: 0;
+}
+.receipt-done h1,
+.receipt-done p {
+  margin: 0;
+}
+.receipt-modal {
+  width: min(27rem, 94vw);
 }
 
-/* Reprint: isolate the receipt card so window.print() emits only the receipt, not the app chrome. */
+/* Settings → Receipt */
+.receipt-settings,
+.receipt-settings__grid > :first-child {
+  display: grid;
+  gap: 1.25rem;
+}
+.receipt-settings__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.receipt-settings__head p {
+  margin: 0;
+}
+.receipt-settings__actions {
+  display: flex;
+  gap: 0.6rem;
+}
+.receipt-settings__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21.5rem;
+  gap: 1.25rem;
+  align-items: start;
+}
+.receipt-settings__preview {
+  position: sticky;
+  top: 1rem;
+  padding: 1rem;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.receipt-settings__preview > .muted {
+  margin: 0.75rem 0 0;
+  font-size: 0.8rem;
+  text-align: center;
+}
+.receipt-settings__notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1rem;
+}
+.receipt-settings__notes textarea {
+  resize: vertical;
+}
+.receipt-settings__toggles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.85rem 1rem;
+}
+.receipt-settings .settings-check {
+  display: flex;
+  align-self: auto;
+  padding: 0;
+  cursor: pointer;
+}
+.receipt-settings .receipt-settings__auto {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-soft);
+}
+.printer-card__body {
+  display: grid;
+  gap: 1rem;
+}
+.printer-card__connections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.6rem;
+}
+.printer-card__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) auto 7rem;
+  gap: 1rem;
+  align-items: start;
+}
+.printer-card__paper {
+  display: flex;
+  gap: 0.4rem;
+}
+.printer-card__paper .pay-method {
+  padding: 0.6rem 1rem;
+}
+.printer-card__found,
+.printer-card__test {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+.printer-card__ok {
+  color: var(--good);
+  font-weight: 700;
+}
+@media (max-width: 1080px) {
+  .receipt-settings__grid,
+  .receipt-settings__notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .receipt-settings__preview {
+    position: static;
+  }
+}
+
+/* Printing a receipt through the system dialog: only the paper, at the printer's own width. The receipt
+   has its own page (receipt/print.tsx), so the rest of the app never feeds blank paper. */
+#receipt-print-root {
+  display: none;
+}
+@page receipt {
+  margin: 0;
+}
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  .receipt-print-overlay,
-  .receipt-print-overlay * {
-    visibility: visible;
-  }
-  .receipt-print-overlay {
-    position: absolute;
-    inset: 0;
-    padding: 0;
-    background: #fff;
-    display: block;
-  }
-  .receipt-print {
-    width: 100%;
-    max-width: none;
-    box-shadow: none;
-    border: 0;
-  }
   .no-print {
     display: none !important;
+  }
+  body.is-printing-receipt {
+    min-width: 0;
+    min-height: 0;
+    background: #fff;
+  }
+  body.is-printing-receipt > :not(#receipt-print-root) {
+    display: none !important;
+  }
+  body.is-printing-receipt > #receipt-print-root {
+    display: block;
+    page: receipt;
+  }
+  #receipt-print-root .receipt-paper {
+    width: 72mm;
+    margin: 0;
+    padding: 2mm 1mm;
+    print-color-adjust: exact;
+  }
+  #receipt-print-root .receipt-paper--58 {
+    width: 48mm;
   }
 }
 /* Smaller tills (1024/1280-wide screens): the sidebar collapses to icons and the cart column narrows so
@@ -3153,9 +3435,13 @@ h3 {
 }
 .pay-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr;
   align-items: center;
   gap: 0.6rem;
+}
+/* The remove button, only there with a split payment, sits beside the amount. */
+.pay-row:has(.pay-remove) {
+  grid-template-columns: 1fr auto;
 }
 .pay-methods {
   display: flex;
@@ -3222,21 +3508,58 @@ h3 {
   flex-direction: column;
   gap: 0.6rem;
 }
-.pay-installment__toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  font-weight: 600;
-  cursor: pointer;
+/* Pay in full / installments: two equal choices at the top of the dialog. */
+.pay-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin: 0.2rem 0 1rem;
 }
-.pay-installment__deposit {
-  margin-top: 0.1rem;
+.pay-mode {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  color: var(--text);
+  background: var(--surface);
+  text-align: start;
+}
+.pay-mode small {
+  color: var(--text-faint);
+}
+.pay-mode:hover:not(:disabled, .pay-mode--active) {
+  border-color: var(--accent);
+  background: var(--hover-bg);
+}
+.pay-mode--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.pay-modes + .pay-customer {
+  margin: 0 0 1rem;
+  padding-top: 0;
+  border-top: 0;
 }
 .pay-installment__balance {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   font-weight: 700;
-  color: var(--accent, #9a6a3a);
+}
+.pay-installment__balance strong {
+  color: var(--accent);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.pay-installment__due {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: var(--text-dim);
+  font-weight: 600;
 }
 .pay-customer {
   margin-top: 1rem;
@@ -3400,10 +3723,12 @@ h3 {
 }
 .pay-actions {
   display: flex;
+  align-items: stretch;
   gap: 0.75rem;
 }
 .pay-actions .button {
   flex: 1;
+  margin-top: 0;
 }
 .pay-actions .button--complete {
   width: auto;
@@ -3516,11 +3841,13 @@ h3 {
   color: inherit;
 }
 .orders-row:hover {
-  background: var(--surface-2, #f8f8fb);
+  background: var(--hover-bg);
+  border-radius: var(--radius-md);
+  border-top-color: transparent;
 }
 .orders-row--active {
   background: var(--surface-2, #f8f8fb);
-  box-shadow: inset 3px 0 0 var(--accent, #4f46e5);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 /* Mirror the active-row accent bar to the inline-start edge under RTL. */
 [dir="rtl"] .orders-row--active {
@@ -3695,7 +4022,7 @@ h3 {
   display: block;
   margin-top: 0.15rem;
   font-size: 0.85rem;
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
 }
 .voucher-badges {
   display: flex;
@@ -3732,7 +4059,7 @@ h3 {
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
   font: inherit;
   padding: 0;
 }
@@ -3778,7 +4105,7 @@ h3 {
   color: var(--text-faint, #9ca3af);
 }
 .voucher-stat--accent strong {
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
 }
 
 /* Suppliers desk: a supplier list beside its receiving history. */
@@ -3981,7 +4308,9 @@ h3 {
   margin-bottom: 1.25rem;
   padding: 0.3rem;
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  /* Card radius (not a pill): when the tabs wrap onto two rows, a pill's big curve cut across the
+     first tab of each row and made it look like it sat outside the bar. */
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
 }
 .report-tab {
@@ -3997,7 +4326,7 @@ h3 {
 }
 .report-tab:hover:not(.report-tab--active) {
   color: var(--text);
-  background: var(--surface-raised);
+  background: var(--hover-bg);
 }
 .report-tab--active {
   color: #fff;
@@ -4129,7 +4458,7 @@ option {
   cursor: pointer;
 }
 .ui-select__option--active {
-  background: var(--surface-2);
+  background: var(--hover-bg);
   color: var(--text);
 }
 .ui-select__option--selected {
@@ -4283,7 +4612,7 @@ option {
   line-height: 1;
 }
 .toast__close:hover {
-  background: var(--surface-2);
+  background: var(--hover-bg);
   color: var(--text);
 }
 
@@ -5041,6 +5370,7 @@ h3,
   background: var(--field-bg);
 }
 .qty-stepper button {
+  border-radius: calc(var(--radius-sm) - 1px);
   display: inline-grid;
   place-items: center;
   width: 1.9rem;
@@ -5232,18 +5562,10 @@ h3,
   align-items: center;
   padding-block: 0.45rem;
 }
+/* Website toolbar search: sizing only — the look comes from the shared .search-input. */
 .website-search {
   flex: 0 1 24rem;
   min-width: 12rem;
-  min-height: 2.5rem;
-  padding: 0.5rem 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--field-bg);
-  color: var(--text);
-}
-.website-search:hover {
-  border-color: var(--accent);
 }
 /* Everything inside a desk card that is not full-bleed (notices, loaders, empty states) lines up with
    the header's 1.25rem inset. */
@@ -5708,4 +6030,1990 @@ h3,
   padding: 12px;
   border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
   border-radius: 12px;
+}
+
+/* ── Card body inset (all .staff-card panels) ─────────────────────────────────────
+   The card itself has no padding so tables, lists and toolbars can run edge to edge.
+   Everything else placed directly in a card (notes, notices, form rows, save bars,
+   controls) gets the same 1.25rem inset as the head; full-bleed / self-padded parts
+   opt out below. Logical properties keep the inset correct in RTL (Arabic). Kept at
+   the end of the file so it wins over earlier `margin` shorthands on those elements. */
+.staff-card
+  > :where(
+    :not(
+      .staff-card__head,
+      .staff-table-wrap,
+      table,
+      .settings-grid,
+      .staff-stats,
+      .staff-modal__actions,
+      .staff-empty,
+      .website-cards,
+      .website-toolbar,
+      .inventory-pagination,
+      .skeleton-block,
+      .skeleton-table,
+      .inline-state,
+      .orders-list__body,
+      .suppliers-list,
+      dialog,
+      [hidden]
+    )
+  ) {
+  margin-inline: 1.25rem;
+}
+/* Breathing room under the head and at the bottom of the card for those inset parts. */
+.staff-card
+  > .staff-card__head
+  + :where(
+    :not(
+      .staff-table-wrap,
+      table,
+      .settings-grid,
+      .staff-stats,
+      .staff-modal__actions,
+      .staff-empty,
+      .website-cards,
+      .website-toolbar,
+      .inventory-pagination,
+      .skeleton-block,
+      .skeleton-table,
+      .inline-state,
+      .orders-list__body,
+      .suppliers-list,
+      dialog,
+      [hidden]
+    )
+  ) {
+  margin-top: 1rem;
+}
+.staff-card
+  > :where(
+    :not(
+      .staff-card__head,
+      .staff-table-wrap,
+      table,
+      .settings-grid,
+      .staff-stats,
+      .staff-modal__actions,
+      .staff-empty,
+      .website-cards,
+      .website-toolbar,
+      .inventory-pagination,
+      .skeleton-block,
+      .skeleton-table,
+      .inline-state,
+      .orders-list__body,
+      .suppliers-list,
+      dialog,
+      [hidden]
+    )
+  ):last-child {
+  margin-bottom: 1.25rem;
+}
+/* Empty states right under the head had their top padding zeroed (the `0 1.25rem 1.25rem`
+   rule assumes a stats block above them) and hugged the header. */
+.staff-card > .staff-card__head + .staff-empty {
+  padding-top: 1.25rem;
+}
+/* Website → Delivery fees: one aligned row per area (code · name · fee · on · remove). */
+.website-zone-row {
+  display: grid;
+  grid-template-columns: minmax(5rem, 7rem) minmax(8rem, 1fr) minmax(5rem, 8rem) auto auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding-block: 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+.staff-card > .field + .website-zone-row {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.website-zone-row input:not([type="checkbox"]) {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.6rem;
+  background-color: var(--field-bg);
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.website-zone-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.website-zone-row .link {
+  font-size: 0.85rem;
+}
+/* Save bars keep their buttons at natural width (.button--complete is full-width by default for the
+   cart's pay button), so secondary actions like "Add area" don't get squeezed onto two lines. */
+.website-savebar .button {
+  width: auto;
+  white-space: nowrap;
+}
+
+/* ---- Reports: business overview ---- */
+.insights {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.insights-grid > .staff-card {
+  margin: 0;
+}
+.insights .staff-card__head {
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+.insights .staff-card__head p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.insights .staff-card > .staff-empty {
+  padding-top: 1.25rem;
+}
+.insight-hint {
+  font-size: 0.72rem;
+  color: var(--text-faint, #8a7d6f);
+}
+.insight-note {
+  margin: 0;
+  padding: 0 1.25rem 1.25rem;
+  font-size: 0.82rem;
+}
+.insight-list {
+  list-style: none;
+  margin: 0;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.insight-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.insight-list__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+}
+.insight-list__row strong {
+  font-variant-numeric: tabular-nums;
+}
+.insight-list small {
+  font-size: 0.74rem;
+}
+.insight-list--days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem 1.25rem;
+}
+.insight-bar {
+  display: block;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-2, #efe8dc);
+  overflow: hidden;
+}
+.insight-bar__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.insight-col-bar {
+  width: 28%;
+  min-width: 8rem;
+}
+.insight-col-bar .insight-bar {
+  margin-bottom: 0.2rem;
+}
+.insight-hours {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 0.25rem;
+  align-items: end;
+  height: 10rem;
+  padding: 1.25rem 1.25rem 0;
+}
+.insight-hours__col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  height: 100%;
+  gap: 0.25rem;
+}
+.insight-hours__bar {
+  display: block;
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+  opacity: 0.85;
+}
+.insight-hours__col small {
+  font-size: 0.62rem;
+  color: var(--text-faint, #8a7d6f);
+  white-space: nowrap;
+  min-height: 0.9rem;
+}
+
+/* ---------- Website Management: spacing, sizing and alignment pass ----------
+   Kept at the end of the file so it wins over the shared desk rules it refines. */
+
+/* Form grids in desk cards: at most two columns, so fields keep a usable width and line up in rows
+   (the shared auto-fit grid made 4 narrow columns on a wide screen). One column when the card is narrow. */
+.website-desk .staff-card .settings-grid {
+  grid-template-columns: repeat(auto-fill, minmax(max(15rem, calc((100% - 1.25rem) / 2)), 1fr));
+  gap: 1rem 1.25rem;
+  align-items: start;
+}
+/* Dialog forms keep the shared grid (they size their own columns). */
+.website-desk .staff-modal .settings-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.website-desk .settings-grid > p.muted {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+/* Button rows: wrap, start-aligned, even spacing; primary buttons keep their natural width instead of
+   stretching across the card (.button--complete is full-width by default for the cart's pay button). */
+.website-desk .button-row {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.6rem;
+}
+.website-desk .button-row > .button--complete,
+.website-desk .website-item-actions > .button--complete,
+.website-desk .website-add-row > .button--complete {
+  width: auto;
+  padding: 0.65rem 1.35rem;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.website-desk .button-row > .button,
+.website-desk .button-row > label.button,
+.website-desk .website-item-actions > .button {
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+/* Status pills never stretch with their row (they rendered as tall ovals in flex rows). */
+.website-desk .pill {
+  flex: none;
+  align-self: center;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Item boxes (collections, categories, photos, return requests, site-text list items). */
+.website-desk .website-site-item {
+  gap: 0.75rem;
+  padding: 1rem 1.1rem;
+  border-color: var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.website-desk .staff-card > .website-site-item + .website-site-item {
+  margin-top: 0.75rem;
+}
+.website-desk .website-site-item > p,
+.website-desk .website-site-item > ul {
+  margin: 0;
+}
+.website-desk .website-site-item > ul {
+  padding-inline-start: 1.25rem;
+}
+/* An item's own actions sit at its end edge. */
+.website-desk .website-site-item > .button-row {
+  justify-content: flex-end;
+}
+.website-desk .website-site-list > .website-site-item + .button-row {
+  margin-top: 0.25rem;
+}
+
+/* Item header: name, status and details on the start side, the item's button on the end side. */
+.website-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  min-width: 0;
+}
+.website-item-head > strong {
+  font-size: 0.98rem;
+}
+.website-item-head > .muted {
+  min-width: 0;
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.website-item-head > .button,
+.website-item-head > .website-item-actions {
+  margin-inline-start: auto;
+}
+.website-item-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* Text inputs placed directly in a row (brand names, size-guide rows) look like form fields. */
+.website-add-row > input,
+.website-brand-row > input,
+.website-guide-row > input {
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+/* Catalog → Brands: "new brand" row, then one aligned row per brand. */
+.website-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.website-add-row > input {
+  flex: 0 1 24rem;
+}
+.website-brand-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 22rem) minmax(5.5rem, auto) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding-block: 0.7rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.website-brand-row:last-child {
+  border-bottom: 0;
+}
+.website-brand-row > .pill {
+  justify-self: start;
+}
+.website-brand-row > .muted {
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .website-brand-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .website-brand-row > .website-item-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+/* Category → size guide: one aligned row per size (size · values · remove). */
+.website-guide-row {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, 8rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+}
+.website-desk .website-site-list > strong {
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+/* Field-on-its-own inside a card (delivery threshold) stays a sensible width. */
+.website-desk .staff-card > .field {
+  max-width: 24rem;
+}
+
+/* A save bar inside a card is a plain footer row, not the floating page bar. */
+.website-desk .staff-card > .website-savebar {
+  position: static;
+  margin-top: 0.75rem;
+  padding: 1rem 0 0;
+  border-top: 1px solid var(--border-soft);
+  background: none;
+}
+
+/* Product photos: the chosen product card reads as selected. */
+.website-card--selected,
+.website-card--selected:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.website-desk .staff-card > .website-search {
+  display: block;
+  width: min(24rem, calc(100% - 2.5rem));
+  font: inherit;
+  font-size: 0.9rem;
+}
+.website-desk .staff-card > .website-search + .website-cards {
+  padding-top: 1rem;
+}
+
+/* Featured picker: one aligned row per pick (number · name · reorder/remove), and the reorder / remove
+   controls are proper small targets with space between them. */
+.website-picker__selected {
+  counter-reset: website-pick;
+  padding-inline-start: 0;
+  list-style: none;
+}
+.website-picker__selected li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.3rem;
+  counter-increment: website-pick;
+}
+.website-picker__selected li::before {
+  content: counter(website-pick) ".";
+  flex: none;
+  min-width: 1.4rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.website-picker__selected li:last-child {
+  border-bottom: 0;
+}
+.website-picker__selected li > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+.website-picker__actions {
+  float: none;
+  flex: none;
+  margin-inline-start: auto;
+  gap: 0.25rem;
+}
+.website-picker__actions .link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.website-picker__actions .link:hover:not(:disabled) {
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+
+/* View filters placed in a card header (Return requests: Open / All). */
+.website-panel-head .report-tabs {
+  margin: 0;
+}
+
+/* Promotion details: actions as a spaced group, facts as a tidy two-column list. */
+.website-promo-headline {
+  flex-wrap: wrap;
+}
+.website-promo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.website-promo-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0 2rem;
+}
+.website-promo-kv > div {
+  align-items: baseline;
+  padding-block: 0.45rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* Online order dialog: the "ship now" quantity box matches the other inputs. */
+.website-order-qty {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+/* Inside an open item editor: a divider under the item header, and between the main fields and the
+   image / size-guide blocks that follow them. */
+.website-desk .website-site-item > .website-item-head + .settings-grid {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-soft);
+}
+.website-desk .website-site-item .settings-grid > .button-row ~ .field {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-soft);
+}
+/* Checkbox settings line up with the input beside them (not with the bottom of its hint text). */
+.website-desk .staff-card .settings-grid > .settings-check {
+  align-self: start;
+  padding-top: 1.85rem;
+  padding-bottom: 0;
+}
+
+/* ---------- Search bars (one look everywhere) ----------
+   Every search / filter box in the POS carries .search-input: pill-shaped, same height, border,
+   magnifier icon and focus ring. Kept at the end of the file so it wins over the context rules for
+   inputs (.field input, .staff-filters input, .offline-customer input, …). */
+input.search-input {
+  box-sizing: border-box;
+  min-width: 15.5rem;
+  min-height: 2.5rem;
+  padding-block: 0.5rem;
+  padding-inline: 2.35rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background-color: var(--field-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7d6f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-size: 1rem 1rem;
+  background-position: left 0.9rem center;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+[dir="rtl"] input.search-input {
+  background-position: right 0.9rem center;
+}
+input.search-input::placeholder {
+  color: var(--text-faint);
+}
+input.search-input:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+input.search-input:focus,
+input.search-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+input.search-input:disabled {
+  background-color: var(--field-disabled-bg);
+  cursor: not-allowed;
+}
+input.search-input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+/* Searches that fill their slot (pickers, the inventory toolbar, offline customer lookup). */
+.field > input.search-input,
+.staff-filters__search input.search-input,
+.offline-customer input.search-input {
+  width: 100%;
+  min-width: 0;
+}
+/* The till's scan / search bar keeps its larger tap size and room for the F2 hint and clear button. */
+input.search-input.catalog-search__input {
+  width: 100%;
+  min-height: 3rem;
+  padding-inline-end: 2.6rem;
+  font-size: 1rem;
+}
+
+/* Customer balances: dues banner, reminders, payment method picker. */
+.customer-dues-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line, #e3ddd2);
+  border-radius: 12px;
+  background: var(--surface, #fffdf8);
+}
+.customer-dues-banner > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.customer-reminders__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.customer-reminders__actions,
+.customer-reminders__row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.customer-reminders__form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.customer-reminders__list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.customer-reminders__item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e3ddd2);
+  border-radius: 10px;
+}
+.customer-reminders__item strong {
+  margin-inline-end: 8px;
+}
+.customer-reminders__item p {
+  margin: 4px 0 0;
+}
+.customer-pay-method {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.customer-pay-method legend {
+  margin-bottom: 6px;
+}
+.customer-pay-method__options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.insights-paidback ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.insights-paidback li {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Instant (cashier) discount row under the voucher field: % / amount toggle + value + Apply. */
+.manual-discount-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.manual-discount-kind {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface-muted, transparent);
+}
+.manual-discount-kind button {
+  min-width: 2.6rem;
+  padding: 0.42rem 0.6rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.manual-discount-kind button.is-active {
+  background: var(--accent, #2563eb);
+  color: #fff;
+}
+.manual-discount-kind button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.manual-discount-row .promotion-code-field input {
+  width: 100%;
+}
+.pos-shell .manual-discount-row .promotion-code-field input {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.85rem;
+}
+.pos-shell .manual-discount-row .button {
+  padding: 0.5rem 0.95rem;
+  font-size: 0.82rem;
+}
+
+/* Returns & refunds: guided flow (find sale, pick items, confirm, refund) */
+.returns-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 60rem;
+}
+.returns-flow button {
+  margin: 0;
+}
+.returns-flow label {
+  margin: 0;
+}
+.returns-flow__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.returns-flow__head h2 {
+  margin: 0;
+}
+.returns-flow__sub,
+.returns-hint {
+  margin: 0.2rem 0 0;
+  color: var(--text-dim);
+  font-size: 0.86rem;
+}
+.returns-hint--warn {
+  color: var(--warn-text);
+}
+.returns-conn {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.returns-conn--on {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.returns-conn--off {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.returns-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.returns-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.7rem;
+  color: var(--text-faint);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.returns-steps__n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 0.75rem;
+}
+.returns-steps li.is-current {
+  border-color: var(--primary);
+  color: var(--text);
+}
+.returns-steps li.is-current .returns-steps__n {
+  background: var(--primary);
+  color: #fff;
+}
+.returns-steps li.is-done {
+  color: var(--success-text);
+}
+.returns-steps li.is-done .returns-steps__n {
+  background: var(--success-bg);
+}
+.returns-flow fieldset.returns-card,
+.returns-card {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface-raised);
+}
+.returns-card legend {
+  padding: 0 0.4rem;
+  font-weight: 800;
+}
+.returns-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--info-border);
+  border-radius: 0.8rem;
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+.returns-banner p {
+  margin: 0;
+}
+.returns-flow .returns-search input {
+  max-width: none;
+  font-size: 1rem;
+}
+.returns-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.8rem 0;
+  padding: 0;
+  list-style: none;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.returns-order {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "no go" "meta go";
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.7rem;
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.returns-order:hover,
+.returns-order:focus-visible {
+  border-color: var(--primary);
+  background: var(--hover-bg);
+}
+.returns-order__no {
+  grid-area: no;
+  font-weight: 800;
+}
+.returns-order__meta {
+  grid-area: meta;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+.returns-order__go {
+  grid-area: go;
+  align-self: center;
+  color: var(--text-faint);
+  font-size: 1.1rem;
+}
+.returns-order-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.9rem;
+  background: var(--surface-2);
+}
+.returns-order-card h3 {
+  margin: 0;
+}
+.returns-order-card__side {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.return-status {
+  display: inline-block;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.return-status--pending {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.return-status--succeeded {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.return-status--failed {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+.returns-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+}
+.returns-item {
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.8rem;
+  background: var(--surface);
+  transition: border-color 0.15s ease;
+}
+.returns-item.is-picked {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+.returns-item.is-done {
+  opacity: 0.6;
+}
+.returns-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.returns-item__name {
+  display: block;
+}
+.returns-item__meta {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+.returns-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+.returns-stepper button {
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 1.15rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.returns-stepper button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.returns-flow .returns-stepper input {
+  width: 3.2rem;
+  max-width: 3.2rem;
+  padding: 0.45rem 0.3rem;
+  text-align: center;
+  font-weight: 800;
+}
+.returns-item__of {
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+.returns-item__details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border-soft);
+}
+.returns-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.returns-chip {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.returns-chip.is-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+.returns-flow .returns-reason-input {
+  max-width: none;
+}
+.returns-flow .returns-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.returns-flow .returns-toggle input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0.15rem 0 0;
+  flex: none;
+}
+.returns-toggle span {
+  display: flex;
+  flex-direction: column;
+}
+.returns-toggle small {
+  color: var(--text-dim);
+}
+.returns-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface-raised);
+  box-shadow: 0 -6px 18px var(--shadow);
+}
+.returns-footer > div {
+  display: flex;
+  flex-direction: column;
+}
+.returns-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+.returns-total,
+.returns-handback {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+.returns-review h3,
+.return-settlement h3 {
+  margin: 0 0 0.6rem;
+}
+.returns-flow .return-settlement {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin: 0;
+  background: var(--surface-raised);
+}
+.return-receipt {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.9rem;
+  background: var(--surface-raised);
+}
+.return-receipt--compact {
+  padding: 0.6rem 0.8rem;
+}
+.return-receipt__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.return-receipt__head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.return-receipt__head time {
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+.return-receipt__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.return-receipt__lines li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 1rem;
+}
+.return-receipt__lines li strong {
+  grid-row: span 2;
+  align-self: center;
+}
+.return-receipt__meta {
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+.return-receipt__note {
+  margin: 0.6rem 0 0;
+  color: var(--text-dim);
+  font-size: 0.84rem;
+}
+.returns-history summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.returns-history__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+.returns-history__item .return-receipt {
+  align-self: stretch;
+}
+@media (max-width: 760px) {
+  .returns-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .returns-item__top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* Export menu (data desks): PDF / Excel built from the desk's data (see renderer/export). */
+.export-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.export-menu__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.export-menu__caret {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}
+.export-menu__list {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  inset-inline-end: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface-raised);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 14%);
+}
+.export-menu__list button {
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.export-menu__list button:hover,
+.export-menu__list button:focus-visible {
+  background: var(--hover-bg);
+}
+.export-menu__status {
+  color: var(--success-text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.export-menu__status:empty {
+  display: none;
+}
+/* Reports: sales per day */
+.daily-report {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.daily-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  height: 11rem;
+  padding: 0.6rem 0.4rem 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.8rem;
+  background: var(--surface-raised);
+  overflow-x: auto;
+}
+.daily-chart__col {
+  display: flex;
+  flex: 1 0 1.1rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 1.1rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.daily-chart__bar {
+  width: 100%;
+  max-width: 2rem;
+  border-radius: 0.3rem 0.3rem 0 0;
+  background: var(--primary);
+  opacity: 0.85;
+}
+.daily-chart__col:hover .daily-chart__bar,
+.daily-chart__col.is-selected .daily-chart__bar {
+  background: var(--accent);
+  opacity: 1;
+}
+.daily-chart__units {
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.daily-chart__day {
+  padding: 0.2rem 0;
+  font-size: 0.68rem;
+}
+.daily-detail {
+  padding: 1rem;
+  border: 1px solid var(--primary);
+  border-radius: 0.9rem;
+  background: var(--surface-raised);
+}
+.daily-detail header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+}
+.daily-detail h3,
+.daily-detail h4 {
+  margin: 0 0 0.4rem;
+}
+.daily-table tbody tr {
+  cursor: pointer;
+}
+.daily-table tr.is-selected td {
+  background: var(--accent-soft);
+}
+.daily-row--quiet td {
+  color: var(--text-faint);
+}
+.daily-table tfoot th {
+  border-top: 2px solid var(--border);
+  text-align: start;
+}
+
+/* Website desk: hero layout choice (split vs full-screen picture) */
+.hero-layout-choice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.hero-layout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.hero-layout-card.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+.hero-layout-card small {
+  color: var(--text-dim);
+}
+.hero-layout-thumb {
+  display: flex;
+  gap: 4px;
+  height: 54px;
+  padding: 5px;
+  border-radius: 0.5rem;
+  background: var(--surface-2);
+}
+.hero-layout-thumb span {
+  flex: 1;
+  border-radius: 0.3rem;
+  background: var(--border);
+}
+.hero-layout-thumb--split span:first-child {
+  background: repeating-linear-gradient(180deg, var(--text-faint) 0 3px, transparent 3px 9px);
+  opacity: 0.5;
+}
+.hero-layout-thumb--full_image span:first-child {
+  background: linear-gradient(160deg, var(--primary), var(--accent));
+}
+.hero-layout-thumb--full_image span:last-child {
+  display: none;
+}
+.website-hero-image--wide {
+  aspect-ratio: 16 / 9;
+}
+.hero-mobile-image {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.hero-mobile-image__preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 96px;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border: 1px dashed var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface-2);
+  font-size: 0.72rem;
+  text-align: center;
+}
+.hero-mobile-image__preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------- Settings → Return policy: three labelled groups ----------
+   Each group is a row: title + one-line hint on the start side, its switch and fields on the
+   end side. Stacks to one column when the card is narrow. */
+.staff-card > .returns-policy {
+  margin-bottom: 1.25rem;
+}
+.returns-group {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: 0.75rem 2rem;
+  padding-block: 1.25rem;
+}
+.returns-group:first-child {
+  padding-top: 0.25rem;
+}
+.returns-group + .returns-group {
+  border-top: 1px solid var(--border-soft);
+}
+.returns-group__intro h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+}
+.returns-group__intro p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.returns-group__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+  max-width: 48rem;
+}
+.returns-group__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 1.25rem;
+  align-items: start;
+}
+.returns-group .settings-check {
+  align-self: flex-start;
+  padding: 0;
+}
+@media (max-width: 760px) {
+  .returns-group,
+  .returns-group__fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Website → Product photos: the chosen product's photos in a dialog ----------
+   The dialog holds the same card markup as before; the card drops its own border/radius so the
+   dialog box is the only frame, and its header stays pinned while the photo list scrolls. */
+.website-photos-dialog {
+  width: min(52rem, 94vw);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.website-photos-dialog > .staff-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+}
+.website-photos-dialog > .staff-card > .staff-card__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.website-photos-dialog__actions {
+  margin: 0;
+  padding: 0.9rem 1.25rem;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* ---------- Inventory: archived products + item count note ---------- */
+/* Archived rows sit at the bottom of the list, dimmed, with an "Archived" tag by the name. */
+.staff-table tbody tr.stock-row--archived td {
+  opacity: 0.55;
+}
+.staff-table tbody tr.stock-row--archived td:last-child {
+  opacity: 1;
+}
+.stock-archived-pill {
+  margin-inline-start: 0.5rem;
+  font-size: 0.72rem;
+  vertical-align: middle;
+}
+.row-menu__item--danger,
+.row-menu__item--danger svg {
+  color: var(--danger-text);
+}
+.staff-stat__note {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+/* ---------- One-time setup (ADR-045): stages down the side, the open stage beside them ---------- */
+.setup-shell {
+  display: grid;
+  height: 100vh;
+  grid-template-columns: minmax(15rem, 20rem) 1fr;
+  background: var(--bg);
+}
+.setup-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  overflow-y: auto;
+  padding: 2.25rem 1.5rem 1.5rem;
+  color: #f8f2e9;
+  background: var(--sidebar-bg);
+}
+.setup-rail .eyebrow {
+  color: var(--sidebar-accent);
+}
+.setup-rail h1 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+.setup-rail ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-stage {
+  position: relative;
+  padding-bottom: 1.1rem;
+}
+/* The line joining a stage to the next one; solid once the stage is saved. */
+.setup-stage:not(:last-child)::after {
+  position: absolute;
+  top: 2.5rem;
+  bottom: -0.25rem;
+  width: 2px;
+  background: rgb(248 242 233 / 25%);
+  content: "";
+  inset-inline-start: calc(0.5rem + 1rem - 1px);
+}
+.setup-stage--done:not(:last-child)::after {
+  background: #f8f2e9;
+}
+.setup-stage button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.85rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0.25rem 0.5rem;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.setup-stage button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.setup-stage button:hover:not(:disabled) {
+  background: rgb(248 242 233 / 10%);
+}
+.setup-stage button:focus-visible {
+  outline: 2px solid #f8f2e9;
+}
+.setup-stage__mark {
+  display: grid;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 2px solid rgb(248 242 233 / 45%);
+  border-radius: 50%;
+  font-weight: 700;
+}
+.setup-stage--done .setup-stage__mark {
+  border-color: #f8f2e9;
+  color: #172a24;
+  background: #f8f2e9;
+}
+.setup-stage--current .setup-stage__mark {
+  box-shadow: 0 0 0 3px rgb(248 242 233 / 35%);
+  border-color: #f8f2e9;
+}
+.setup-stage__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.setup-stage__text small {
+  overflow: hidden;
+  min-height: 1.2em;
+  color: #d8dedb;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup-stage:not(.setup-stage--done, .setup-stage--current) strong {
+  font-weight: 500;
+  color: #d8dedb;
+}
+.setup-rail__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: auto;
+}
+.setup-rail__tools button {
+  border: 0;
+  padding: 0.3rem 0;
+  background: none;
+  color: #d8dedb;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+.setup-main {
+  overflow-y: auto;
+  padding: 2.25rem 2rem 3rem;
+}
+.setup-content {
+  display: flex;
+  max-width: 46rem;
+  flex-direction: column;
+  gap: 1.25rem;
+  margin: 0 auto;
+  animation: setup-in 0.2s var(--ease);
+}
+@keyframes setup-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-content {
+    animation: none;
+  }
+}
+.setup-content h2,
+.setup-content h3,
+.setup-content header p {
+  margin: 0;
+}
+.setup-content h2 {
+  font-size: 1.7rem;
+}
+.setup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+.setup-form > .button,
+.setup-content > .button,
+.setup-card > .button {
+  align-self: flex-start;
+}
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  background: var(--surface);
+}
+.setup-card h3 {
+  font-size: 1.05rem;
+}
+.setup-grid,
+.setup-review {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+.setup-field {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.setup-field input {
+  min-height: 2.75rem;
+  font-size: 1rem;
+}
+.setup-field input[aria-invalid="true"] {
+  border-color: var(--error-text);
+}
+.setup-field__error {
+  color: var(--error-text);
+}
+.setup-fixed {
+  padding: 0.7rem 0;
+  color: var(--text);
+}
+.setup-till {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.setup-till .setup-field {
+  flex: 1;
+}
+.setup-till .button {
+  margin-top: 1.45rem;
+}
+.setup-check {
+  display: flex;
+  min-height: 2.25rem;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.setup-check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--primary);
+}
+.setup-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-people li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border-soft);
+  padding: 0.6rem 0;
+}
+.setup-people li > span:first-child {
+  display: flex;
+  flex-direction: column;
+}
+.setup-people small {
+  color: var(--text-dim);
+}
+.setup-review dl {
+  margin: 0;
+}
+.setup-review dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.3rem 0;
+}
+.setup-review dt {
+  color: var(--text-dim);
+}
+.setup-review dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.setup-code {
+  margin: 0;
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  background: var(--surface);
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-align: center;
+  user-select: all;
+}
+.setup-footer {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 1rem;
+}
+@media (max-width: 760px) {
+  .setup-shell {
+    height: auto;
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Tooltips (shell/tooltips.ts): the app's own bubble for every `title` ---------- */
+.app-tooltip {
+  position: fixed;
+  z-index: 4000;
+  max-width: min(22rem, calc(100vw - 1rem));
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+/* Number fields: no grey system arrows popping up on hover; the value is typed. */
+input[type="number"] {
+  appearance: textfield;
+}
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  margin: 0;
+  appearance: none;
+}
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+/* Reports: product lifecycle (حركة المنتج) */
+.lifecycle {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.lifecycle-filters .search-input {
+  flex: 1 1 18rem;
+  min-width: 14rem;
+}
+.lifecycle-table tbody tr {
+  cursor: pointer;
+}
+.lifecycle-table tbody tr:hover td,
+.lifecycle-table tbody tr:focus-visible td {
+  background: var(--hover-bg);
+}
+.lifecycle-sub {
+  display: block;
+  margin: 0.15rem 0 0;
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+.lifecycle-pill {
+  margin-inline-start: 0.4rem;
+}
+.lifecycle-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.lifecycle-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+}
+.lifecycle-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+.lifecycle-h3 {
+  margin: 0 0 0.5rem;
+}
+.lifecycle-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.lifecycle-timeline-head .lifecycle-h3 {
+  margin: 0;
+}
+.lifecycle-timeline-head label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.lifecycle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.lifecycle-chips small {
+  opacity: 0.7;
+}
+.lifecycle-timeline,
+.lifecycle-timeline ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lifecycle-day + .lifecycle-day {
+  margin-top: 1rem;
+}
+.lifecycle-day__label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 0.4rem;
+  padding: 0.25rem 0;
+  background: var(--bg);
+  color: var(--text-dim);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+.lifecycle-event {
+  position: relative;
+  display: flex;
+  gap: 0.75rem;
+  padding: 0 0 0.9rem;
+}
+.lifecycle-event::before {
+  content: "";
+  position: absolute;
+  inset-block: 1.9rem 0;
+  inset-inline-start: 0.95rem;
+  width: 2px;
+  background: var(--border-soft);
+}
+.lifecycle-day li:last-child.lifecycle-event::before {
+  display: none;
+}
+.lifecycle-event__dot {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.lifecycle-event--sales .lifecycle-event__dot {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.lifecycle-event--stock .lifecycle-event__dot {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+.lifecycle-event--returns .lifecycle-event__dot {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.lifecycle-event--catalogue .lifecycle-event__dot {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lifecycle-event__body {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.lifecycle-event__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.lifecycle-event__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  margin-top: 0.25rem;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+.lifecycle-event__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+/* Account passwords (Admin app sign-in) */
+.notice--success {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.app-password-hint {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+}
+.my-account-code {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* Website Management: saved product photo thumbnails (when COMMERCE_MEDIA_BASE_URL is set). */
+.website-photo-thumb {
+  width: 96px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+.website-brand-pill {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+.website-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
 }

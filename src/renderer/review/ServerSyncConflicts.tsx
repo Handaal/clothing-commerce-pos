@@ -291,11 +291,6 @@ function ConflictCard({ item }: { item: PosSyncConflict }) {
         <Fact label={t("conflicts.reference")} mono>
           {item.localReference ?? item.syncCommandId ?? "—"}
         </Fact>
-        {item.references.orderId ? (
-          <Fact label={t("conflicts.order")} mono>
-            {item.references.orderId}
-          </Fact>
-        ) : null}
         <Fact label={t("conflicts.timeline")}>
           {t("conflicts.timelineValue", {
             local: item.localEventAt ? formatDateTime(item.localEventAt, locale) : "—",

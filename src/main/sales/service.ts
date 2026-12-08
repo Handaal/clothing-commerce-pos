@@ -135,7 +135,7 @@ export class ConnectedSaleService implements SalesBridge {
       return {
         kind: "network",
         code: "NETWORK_ERROR",
-        message: "The sale result is unknown because the API could not be reached.",
+        message: "No connection to the server, so we can't tell yet whether the sale went through.",
         authoritativeTotalMinor: null,
         uncertain: true,
       };
@@ -144,7 +144,8 @@ export class ConnectedSaleService implements SalesBridge {
       return {
         kind: "contract",
         code: "CONTRACT_ERROR",
-        message: "The API returned an unexpected response; the sale result is unknown.",
+        message:
+          "Something went wrong on our side, so we can't tell yet whether the sale went through.",
         authoritativeTotalMinor: null,
         uncertain: true,
       };

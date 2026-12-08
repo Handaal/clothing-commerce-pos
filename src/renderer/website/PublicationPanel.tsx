@@ -16,11 +16,12 @@ export type PublicationClient = Pick<
 >;
 
 type StatusFilter = "" | ProductItem["status"];
+type WebsiteFilter = "" | StorefrontStatus;
 
 // Storefront publication: put a product on the public website or take it off. Lifecycle (active/draft/
 // archived) and publication are separate — an active product is not automatically online. The product
-// list does not report publication state, so (as in Admin Mobile) the state is shown as observed this
-// session after a publish/unpublish. The API enforces catalog write access and the publish rules (active
+// list reports each product's publication state (SDK 0.68); a publish/unpublish here updates it in place.
+// The API enforces catalog write access and the publish rules (active
 // product, an active variant, a current price).
 export function PublicationPanel({ client }: { client: PublicationClient }) {
   const { t } = useI18n();
@@ -30,6 +31,7 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("active");
+  const [onWebsite, setOnWebsite] = useState<WebsiteFilter>("");
   const [observed, setObserved] = useState<Record<string, StorefrontStatus>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [unpublishing, setUnpublishing] = useState<ProductItem | null>(null);
@@ -51,16 +53,23 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
     void load();
   }, [load]);
 
+  const stateOf = useCallback(
+    (product: ProductItem): StorefrontStatus | undefined =>
+      observed[product.id] ?? product.storefrontStatus,
+    [observed],
+  );
+
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return (products ?? []).filter(
       (item) =>
         (status === "" || item.status === status) &&
+        (onWebsite === "" || (stateOf(item) ?? "unpublished") === onWebsite) &&
         (!term ||
           item.name.toLocaleLowerCase().includes(term) ||
           (item.styleCode ?? "").toLocaleLowerCase().includes(term)),
     );
-  }, [products, query, status]);
+  }, [products, query, status, onWebsite, stateOf]);
 
   const publish = async (product: ProductItem) => {
     setBusyId(product.id);
@@ -97,8 +106,8 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
     }
   };
 
-  const websiteState = (id: string) => {
-    const value = observed[id];
+  const websiteState = (product: ProductItem) => {
+    const value = stateOf(product);
     if (!value) return <span className="muted">{t("website.pub.notObserved")}</span>;
     return value === "published" ? (
       <span className="pill pill--good">{t("website.pub.statePublished")}</span>
@@ -120,6 +129,7 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
             <label>
               {t("website.search")}
               <input
+                className="search-input"
                 type="search"
                 value={query}
                 placeholder={t("website.pub.searchPlaceholder")}
@@ -137,6 +147,19 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
                   { value: "active", label: t("website.pub.status.active") },
                   { value: "draft", label: t("website.pub.status.draft") },
                   { value: "archived", label: t("website.pub.status.archived") },
+                ]}
+              />
+            </label>
+            <label>
+              {t("website.pub.website")}
+              <Select<WebsiteFilter>
+                ariaLabel={t("website.pub.website")}
+                value={onWebsite}
+                onChange={setOnWebsite}
+                options={[
+                  { value: "", label: t("website.all") },
+                  { value: "published", label: t("website.pub.statePublished") },
+                  { value: "unpublished", label: t("website.pub.stateUnpublished") },
                 ]}
               />
             </label>
@@ -174,7 +197,7 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
                     <td>{product.name}</td>
                     <td className="muted">{product.styleCode ?? "—"}</td>
                     <td>{t(`website.pub.status.${product.status}`)}</td>
-                    <td>{websiteState(product.id)}</td>
+                    <td>{websiteState(product)}</td>
                     <td className="end website-row-actions">
                       <button
                         className="link"
@@ -184,13 +207,13 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
                         }
                         onClick={() => void publish(product)}
                       >
-                        {observed[product.id] === "published"
+                        {stateOf(product) === "published"
                           ? t("website.pub.publishAgain")
                           : t("website.pub.publish")}
                       </button>
                       <button
                         className="link link--danger"
-                        disabled={busyId !== null || observed[product.id] === "unpublished"}
+                        disabled={busyId !== null || stateOf(product) === "unpublished"}
                         onClick={() => setUnpublishing(product)}
                       >
                         {t("website.pub.unpublish")}

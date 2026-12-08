@@ -25,6 +25,10 @@ import { type SellableProduct, type SellableVariant } from "../catalog/catalog";
 import { formatDateTime } from "../format";
 import { currencySymbol, formatMoney, parseMajorToMinor } from "../money";
 import { PayModal, type SaleTender } from "../checkout/PayModal";
+import { receiptDesignOf, type ReceiptIdentity } from "../pos/receipt-identity";
+import type { ReceiptSale } from "../receipt/compose";
+import { paperIn, useAutoPrint, usePrintReceipt } from "../receipt/print";
+import { ReceiptPaper } from "../receipt/ReceiptPaper";
 import { useI18n } from "../shell/i18n";
 import { Icons } from "../shell/icons";
 import { KeyShortcut } from "../shell/KeyShortcut";
@@ -77,7 +81,81 @@ export function waitingSyncCount(status: OfflineSyncStatus): number {
   return status.pending + status.leased + status.retryWait;
 }
 
+/** An offline sale as receipt facts, from the durable local record. */
+export function saleFromLocalReceipt(
+  receipt: LocalReceipt,
+  cashierName: string | null,
+): ReceiptSale {
+  const tenders =
+    receipt.tenders.length > 0
+      ? receipt.tenders
+      : [{ method: "cash" as const, amountMinor: receipt.amountPaidMinor }];
+  return {
+    orderNumber: receipt.localReceiptId,
+    placedAt: receipt.acceptedAt,
+    cashierName,
+    customerName: receipt.customerName,
+    currency: receipt.currency,
+    items: receipt.lines.map((line) => ({
+      name: line.productName,
+      detail: line.optionSummary ?? line.variantName,
+      sku: line.sku,
+      quantity: line.quantity,
+      unitPriceMinor: line.unitPriceMinor,
+      lineTotalMinor: line.lineTotalMinor,
+    })),
+    totalMinor: receipt.totalMinor,
+    payments: tenders.map((tender) => ({
+      method: tender.method,
+      amountMinor: tender.amountMinor,
+      cashReceivedMinor: tender.method === "cash" ? receipt.cashReceivedMinor : null,
+      changeMinor: tender.method === "cash" ? receipt.changeMinor : null,
+    })),
+    balanceMinor: receipt.outstandingMinor,
+  };
+}
+
+/** Prints an offline receipt: by itself after a new sale (never a recovered one), or on request. */
+function OfflineReceiptPrint({
+  receipt,
+  identity,
+  cashierName,
+  auto,
+}: {
+  receipt: LocalReceipt;
+  identity: ReceiptIdentity | null;
+  cashierName: string | null;
+  auto: boolean;
+}) {
+  const { t } = useI18n();
+  const paperRef = useRef<HTMLDivElement>(null);
+  const { printing, print } = usePrintReceipt();
+  const design = receiptDesignOf(identity);
+  const sale = saleFromLocalReceipt(receipt, cashierName);
+  const send = (automatic: boolean) =>
+    void print({ sale, identity, design, paper: paperIn(paperRef), auto: automatic });
+  useAutoPrint(receipt.localSaleId, auto && design.printOnSale, () => send(true));
+  return (
+    <>
+      <div className="receipt-roll" ref={paperRef}>
+        <ReceiptPaper sale={sale} identity={identity} design={design} />
+      </div>
+      <button
+        type="button"
+        className="button button--quiet"
+        disabled={printing}
+        onClick={() => send(false)}
+      >
+        {t(printing ? "receipt.printing" : "receipt.print")}
+      </button>
+    </>
+  );
+}
+
 interface OfflineCashierProps {
+  /** The receipt heading and design, as last seen online. */
+  readonly identity?: ReceiptIdentity | null;
+  readonly cashierName?: string | null;
   readonly bridge: OfflineBridge;
   // The active, ready grant. Carries the currency and the accept/catalog windows the runway note
   // derives its countdown from, so a PIN-only operator sees the same runway the connected shell does.
@@ -105,6 +183,8 @@ interface OfflineCashierProps {
 }
 
 export function OfflineCashier({
+  identity = null,
+  cashierName = null,
   bridge,
   readiness,
   catalog,
@@ -520,7 +600,7 @@ export function OfflineCashier({
     const attention = governed || syncStatus.blocked > 0;
     return frame(
       <div className="receipt-shell">
-        <section className="receipt-card">
+        <section className="receipt-card receipt-card--sale">
           <div className="success-mark" aria-hidden="true">
             ✓
           </div>
@@ -544,63 +624,7 @@ export function OfflineCashier({
                   : t("cashier.receipt.statusSynced")}
             </p>
           )}
-          <div className="receipt-lines">
-            {displayReceipt.lines.map((line) => (
-              <div key={line.lineNumber} className="receipt-line">
-                <div>
-                  <strong>{line.productName}</strong>
-                  <span>
-                    {line.variantName ?? line.optionSummary ?? line.sku} ·{" "}
-                    {t("cashier.sku", { sku: line.sku })}
-                  </span>
-                  <span>
-                    {line.quantity} ×{" "}
-                    {formatMoney(line.unitPriceMinor, displayReceipt.currency, locale)}
-                  </span>
-                </div>
-                <strong>{formatMoney(line.lineTotalMinor, displayReceipt.currency, locale)}</strong>
-              </div>
-            ))}
-          </div>
           <div className="receipt-totals">
-            <div>
-              <span>{t("cashier.total")}</span>
-              <strong>
-                {formatMoney(displayReceipt.totalMinor, displayReceipt.currency, locale)}
-              </strong>
-            </div>
-            {displayReceipt.outstandingMinor > 0 ? (
-              <>
-                <div>
-                  <span>{t("cashier.amountPaid")}</span>
-                  <strong>
-                    {formatMoney(displayReceipt.amountPaidMinor, displayReceipt.currency, locale)}
-                  </strong>
-                </div>
-                <div className="receipt-balance">
-                  <span>
-                    {displayReceipt.customerName
-                      ? t("cashier.balanceOwedBy", { name: displayReceipt.customerName })
-                      : t("cashier.balanceOwed")}
-                  </span>
-                  <strong>
-                    {formatMoney(displayReceipt.outstandingMinor, displayReceipt.currency, locale)}
-                  </strong>
-                </div>
-              </>
-            ) : null}
-            <div>
-              <span>{t("cashier.cashReceived")}</span>
-              <strong>
-                {formatMoney(displayReceipt.cashReceivedMinor, displayReceipt.currency, locale)}
-              </strong>
-            </div>
-            <div className="receipt-change">
-              <span>{t("cashier.change")}</span>
-              <strong>
-                {formatMoney(displayReceipt.changeMinor, displayReceipt.currency, locale)}
-              </strong>
-            </div>
             {(displayReceipt.tenders ?? []).map((tender, index) => (
               <div key={`tender-${index}`} className="receipt-tender-unconfirmed">
                 <span>
@@ -630,6 +654,13 @@ export function OfflineCashier({
               </strong>
             </div>
           </div>
+          <OfflineReceiptPrint
+            key={displayReceipt.localSaleId}
+            receipt={displayReceipt}
+            identity={identity}
+            cashierName={isRecovery ? null : cashierName}
+            auto={!isRecovery}
+          />
           {error ? (
             <div className="notice notice--error" role="alert">
               {error}
@@ -878,6 +909,7 @@ export function OfflineCashier({
               ) : (
                 <>
                   <input
+                    className="search-input"
                     aria-label={t("cashier.customerSearch")}
                     placeholder={t("cashier.customerSearch")}
                     value={customerQuery}
@@ -1091,6 +1123,7 @@ export function OfflineCashier({
               currency={currency}
               submitting={submitting}
               disableFreeformCustomer
+              offerBalanceDueDate={false}
               offlineTenderNotice
               presetCustomer={
                 selectedCustomer

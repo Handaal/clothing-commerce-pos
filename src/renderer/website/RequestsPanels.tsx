@@ -8,8 +8,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../shell/i18n";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { formatDateTime } from "../format";
 
 // Customer requests from the website (parity with Admin Mobile): return requests to approve / decline /
 // complete (no stock or money moves — staff arrange the pickup), and drop-alert sign-ups. Both need
@@ -29,6 +31,9 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  // "Mark completed" only closes the request; the stock and the refund are done at the Returns desk,
+  // so the step is confirmed with that reminder first.
+  const [completing, setCompleting] = useState<ReturnRequest | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -70,7 +75,7 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
         count={items?.length ?? null}
         intro={t("website.returns.intro")}
       >
-        <div className="button-row">
+        <div className="report-tabs">
           {(["open", "all"] as const).map((id) => (
             <button
               key={id}
@@ -101,13 +106,13 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
             key={request.id}
             data-testid={`website-return-${request.reference}`}
           >
-            <div className="button-row">
+            <div className="website-item-head">
               <strong>
-                {request.reference} · #{request.orderNumber}
+                {request.reference} · {request.orderNumber}
               </strong>
               <span className="pill">{t(`website.returns.status.${request.status}`)}</span>
               <span className="muted">
-                {new Date(request.createdAt).toLocaleString(locale)} ·{" "}
+                {formatDateTime(request.createdAt, locale)} ·{" "}
                 {t(`website.returns.pref.${request.preference}`)}
               </span>
             </div>
@@ -160,15 +165,26 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className="button button--complete"
-                      disabled={busyId === request.id}
-                      data-testid={`website-return-complete-${request.reference}`}
-                      onClick={() => void decide(request, "completed")}
-                    >
-                      {t("website.returns.complete")}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="button button--complete"
+                        disabled={busyId === request.id}
+                        data-testid={`website-return-complete-${request.reference}`}
+                        onClick={() => setCompleting(request)}
+                      >
+                        {t("website.returns.complete")}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--quiet"
+                        disabled={busyId === request.id}
+                        data-testid={`website-return-decline-${request.reference}`}
+                        onClick={() => void decide(request, "declined")}
+                      >
+                        {t("website.returns.decline")}
+                      </button>
+                    </>
                   )}
                 </div>
               </>
@@ -176,19 +192,65 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
           </div>
         ))
       )}
+      {completing ? (
+        <ConfirmDialog
+          title={t("website.returns.completeTitle")}
+          message={t("website.returns.completeMessage", { reference: completing.reference })}
+          confirmLabel={t("website.returns.complete")}
+          tone="primary"
+          busy={busyId === completing.id}
+          onCancel={() => setCompleting(null)}
+          onConfirm={() => {
+            const request = completing;
+            setCompleting(null);
+            void decide(request, "completed");
+          }}
+        />
+      ) : null}
     </section>
   );
 }
 
-export type SignupsClient = Pick<TenantCommerceClient, "listSubscribers">;
+export type SignupsClient = Pick<TenantCommerceClient, "listSubscribers" | "removeSubscriber">;
 
-export function SignupsPanel({ client }: { client: SignupsClient }) {
+export function SignupsPanel({
+  client,
+  canRemove = false,
+}: {
+  client: SignupsClient;
+  /** settings.manage: removing a sign-up is a settings change (the API enforces it). */
+  canRemove?: boolean;
+}) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const [data, setData] = useState<{ subscribers: SubscriberSummary[]; total: number } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<SubscriberSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function remove() {
+    if (!removing) return;
+    setBusy(true);
+    try {
+      await client.removeSubscriber(removing.id);
+      setData((current) =>
+        current
+          ? {
+              subscribers: current.subscribers.filter((s) => s.id !== removing.id),
+              total: Math.max(0, current.total - 1),
+            }
+          : current,
+      );
+      toast.success(t("website.signups.removed", { email: removing.email }));
+      setRemoving(null);
+    } catch (err) {
+      toast.error(describeWebsiteError(err, t));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     setError(null);
@@ -262,23 +324,48 @@ export function SignupsPanel({ client }: { client: SignupsClient }) {
       ) : data.subscribers.length === 0 ? (
         <p className="staff-empty">{t("website.signups.none")}</p>
       ) : (
-        <table className="report-table">
-          <thead>
-            <tr>
-              <th>{t("website.signups.email")}</th>
-              <th>{t("website.signups.date")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.subscribers.map((s) => (
-              <tr key={s.id}>
-                <td>{s.email}</td>
-                <td>{new Date(s.createdAt).toLocaleDateString(locale)}</td>
+        <div className="staff-table-wrap">
+          <table className="staff-table">
+            <thead>
+              <tr>
+                <th>{t("website.signups.email")}</th>
+                <th>{t("website.signups.date")}</th>
+                {canRemove ? <th className="end">{t("website.actions")}</th> : null}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.subscribers.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.email}</td>
+                  <td>{formatDateTime(s.createdAt, locale)}</td>
+                  {canRemove ? (
+                    <td className="end">
+                      <button
+                        type="button"
+                        className="link link--danger"
+                        data-testid={`website-signup-remove-${s.id}`}
+                        onClick={() => setRemoving(s)}
+                      >
+                        {t("website.signups.remove")}
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+      {removing ? (
+        <ConfirmDialog
+          title={t("website.signups.removeTitle")}
+          message={t("website.signups.removeMessage", { email: removing.email })}
+          confirmLabel={t("website.signups.remove")}
+          busy={busy}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => void remove()}
+        />
+      ) : null}
     </section>
   );
 }

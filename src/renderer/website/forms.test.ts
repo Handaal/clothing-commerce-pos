@@ -54,6 +54,12 @@ describe("home-page content form (ported from Admin Mobile)", () => {
         ctaLabel: "Shop",
         ctaHref: "/catalog",
         image: { bucket: "media", path: "hero/a.jpg", altText: "Model" },
+        layout: "split",
+        mobileImage: null,
+        featuredProductId: null,
+        featuredMediaId: null,
+        featuredLabel: null,
+        featuredShowPrice: true,
       },
       featuredHeading: null,
       featuredProductIds: ["p1", "p2"],
@@ -170,11 +176,17 @@ describe("item-sale form (ported from Admin Mobile)", () => {
     expect(buildUpdateSaleRequest(form).startsAt).toBe(iso);
   });
 
-  it("previews the shopper price like the server (floor percentage, fixed never below zero)", () => {
+  it("previews the shopper price like the server (floor percentage, never free)", () => {
     expect(previewSalePrice({ ...emptySaleForm(), value: "33" }, 999)).toBe(999 - 329);
     expect(
       previewSalePrice({ ...emptySaleForm(), benefitType: "fixed_amount", value: "20" }, 1000),
-    ).toBe(0);
+    ).toBe(1000); // a fixed amount at/above the price leaves it at full price (SDK 0.68)
+    expect(
+      previewSalePrice({ ...emptySaleForm(), benefitType: "fixed_amount", value: "4" }, 1000),
+    ).toBe(600);
+    expect(validateSaleForm({ ...emptySaleForm(), name: "All", value: "100" }).value).toEqual({
+      key: "website.err.percentBelowFull",
+    });
     expect(previewSalePrice({ ...emptySaleForm(), value: "" }, 1000)).toBeNull();
   });
 
@@ -204,6 +216,7 @@ describe("website access", () => {
       settingsManage: false,
       ordersRead: false,
       ordersFulfill: false,
+      ordersConfirm: false,
       ordersCancel: false,
       ordersCollect: false,
     });

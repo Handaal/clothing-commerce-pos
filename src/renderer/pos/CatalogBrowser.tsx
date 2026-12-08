@@ -132,7 +132,7 @@ export function CatalogBrowser({
       <div className="catalog-search">
         <input
           ref={inputRef}
-          className="catalog-search__input"
+          className="search-input catalog-search__input"
           aria-label={t("pos.searchAria")}
           placeholder={t("pos.searchPlaceholder")}
           value={query}

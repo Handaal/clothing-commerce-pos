@@ -131,7 +131,7 @@ describe("OfflineDeskBanner", () => {
     );
     expect(banner().dataset.state).toBe("online-only");
     expect(
-      screen.getByText("Stock is tracked on the server ledger, so it cannot change offline."),
+      screen.getByText("Stock can only be changed while connected to the internet."),
     ).toBeTruthy();
   });
 

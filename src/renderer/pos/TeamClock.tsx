@@ -201,7 +201,7 @@ export function TeamClock({
               return (
                 <div className="held-cart-row" key={person.membershipId}>
                   <div>
-                    <strong>{person.displayName ?? person.email ?? person.membershipId}</strong>
+                    <strong>{person.displayName ?? t("staff.member")}</strong>
                     <span>{clockedIn ? t("staff.in") : t("staff.out")}</span>
                   </div>
                   <button

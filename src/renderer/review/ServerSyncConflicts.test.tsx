@@ -106,7 +106,8 @@ describe("ServerSyncConflicts (ADR-042 §13.5)", () => {
     const row = screen.getByTestId("sync-conflict");
     expect(row.textContent).toContain("till last saw 1 left · server had 0 left at sync");
     expect(row.textContent).toContain("The sale stands at the price paid");
-    expect(row.textContent).toContain("o0000000-0000-4000-8000-000000000001");
+    // Raw order ids are developer detail and stay off the card.
+    expect(row.textContent).not.toContain("o0000000-0000-4000-8000-000000000001");
     expect(
       screen.queryByRole("button", { name: /approve|reject|accept|override|reprice|edit/i }),
     ).toBeNull();

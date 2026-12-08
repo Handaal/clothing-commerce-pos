@@ -7,12 +7,19 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
+import { useExportSource } from "../export/ExportContext";
+import { joinSubtitle, rangeSubtitle } from "../export/helpers";
+import { OrderReceiptModal } from "../customers/OrderReceiptModal";
 import { formatMoney } from "../money";
+import type { ReceiptIdentity } from "../pos/receipt-identity";
+import { awaitingConfirmation } from "../website/OnlineOrdersPanel";
 import { formatDateTime } from "../format";
 import { DateRangeFilter } from "../shell/DateRangeFilter";
+import { useLiveRefresh } from "../shell/useLiveRefresh";
 import { Select } from "../shell/Select";
 import { useI18n, type TVars } from "../shell/i18n";
 import { SkeletonLines } from "../shell/Skeleton";
+import { ChannelPill } from "./ChannelPill";
 
 type OrderListItem = OrderListResponse["items"][number];
 type T = (key: string, vars?: TVars) => string;
@@ -30,12 +37,11 @@ interface CachedOrderDetail {
 // Order ids are unique across the whole system, so there is no cross-tenant collision risk.
 const orderDetailCache = new Map<string, CachedOrderDetail>();
 
-// Payment-method labels for the methods the order API reports. The business has no delivery, so the
-// SDK's `cash_on_delivery` member never occurs in practice; it falls back to a neutral label rather
-// than surfacing delivery wording.
+// Payment-method labels for the methods the order API reports.
 type ApiPaymentMethod = "cash" | "cash_on_delivery" | "electronic";
 function paymentMethodLabel(method: ApiPaymentMethod, t: T): string {
   if (method === "cash") return t("pay.method.cash");
+  if (method === "cash_on_delivery") return t("website.orders.method.cash_on_delivery");
   if (method === "electronic") return t("orders.method.electronic");
   return t("orders.method.other");
 }
@@ -64,7 +70,15 @@ function refundPill(status: "pending" | "failed" | "succeeded", t: T) {
   return <span className={`pill ${cls}`}>{t(`orders.refund.${status}`)}</span>;
 }
 
-export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
+export function OrdersDesk({
+  client,
+  identity = null,
+}: {
+  client: TenantCommerceClient;
+  /** The heading reprinted receipts carry; null until the POS context has loaded. */
+  identity?: ReceiptIdentity | null;
+}) {
+  const [receiptFor, setReceiptFor] = useState<string | null>(null);
   const { t, locale } = useI18n();
   const [list, setList] = useState<OrderListResponse | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -106,6 +120,29 @@ export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading transition for an external read
     void loadFirstPage();
   }, [loadFirstPage]);
+
+  // New sales and orders join the top; older pages already loaded stay where they are.
+  const pollRef = useRef(0);
+  useLiveRefresh(() => {
+    if (listLoading || !list) return;
+    const poll = ++pollRef.current;
+    void client
+      .listOrders({
+        limit: 50,
+        ...(orderView === "all" ? {} : { channel: orderView === "pos" ? "pos" : "online" }),
+      })
+      .then((fresh) => {
+        if (poll !== pollRef.current) return;
+        setListError(null);
+        setList((current) => {
+          if (current !== list) return current; // Reloaded, filtered or paged meanwhile.
+          const ids = new Set(fresh.items.map((item) => item.id));
+          const older = current.items.filter((item) => !ids.has(item.id));
+          return older.length === 0 ? fresh : { ...current, items: [...fresh.items, ...older] };
+        });
+      })
+      .catch(() => undefined);
+  });
 
   const loadMore = useCallback(async () => {
     if (!list?.pageInfo.hasMore) return;
@@ -204,6 +241,77 @@ export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
         });
   const hasDateFilter = fromTime !== null || toTime !== null;
 
+  // Export (PDF / Excel): the orders in view, and the open order's items when one is selected.
+  useExportSource(() => {
+    const currency = visibleItems[0]?.currency ?? order?.header.currency ?? "EGP";
+    const money = (minor: number, cur = currency) => formatMoney(minor, cur, locale);
+    const viewLabel = t(`orders.view.${orderView}`);
+    const totalMinor = visibleItems
+      .filter((item) => item.status !== "cancelled")
+      .reduce((sum, item) => sum + item.totalMinor, 0);
+    const channelLabel = (channel: string) =>
+      channel === "online" || channel === "pos" ? t(`orders.view.${channel}`) : channel;
+    return {
+      title: t("nav.orders"),
+      subtitle: joinSubtitle(
+        viewLabel,
+        rangeSubtitle(startDate, endDate, t),
+        normalizedQuery ? query.trim() : null,
+        list?.pageInfo.hasMore ? t("export.loadedOnly", { count: list.items.length }) : null,
+      ),
+      filename: t("nav.orders"),
+      sections: [
+        {
+          title: t("orders.allOrders"),
+          head: [
+            t("orders.order"),
+            t("export.col.date"),
+            t("export.col.channel"),
+            t("export.col.status"),
+            t("export.col.amount"),
+          ],
+          alignEnd: [4],
+          body: visibleItems.map((item) => [
+            item.orderNumber,
+            formatDateTime(item.placedAt, locale),
+            channelLabel(item.channel),
+            t(`orders.status.${item.status}`),
+            money(item.totalMinor, item.currency),
+          ]),
+          foot: [t("export.total"), String(visibleItems.length), "", "", money(totalMinor)],
+        },
+        ...(order && selectedId === order.header.id
+          ? [
+              {
+                title: `${t("orders.order")} ${order.header.orderNumber}`,
+                head: [
+                  t("orders.product"),
+                  t("orders.qty"),
+                  t("orders.unit"),
+                  t("orders.lineTotal"),
+                ],
+                alignEnd: [1, 2, 3],
+                body: order.lines.map((line) => [
+                  [line.productName, line.optionSummary ?? line.variantName, line.sku]
+                    .filter(Boolean)
+                    .join(" · "),
+                  line.quantity,
+                  money(line.unitPriceMinor, order.header.currency),
+                  money(line.lineTotalMinor, order.header.currency),
+                ]),
+                foot: [
+                  t("cashier.total"),
+                  order.lines.reduce((sum, line) => sum + line.quantity, 0),
+                  "",
+                  money(order.header.totalMinor, order.header.currency),
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+  });
+
   return (
     <main className="orders-shell">
       <header className="staff-topbar">
@@ -215,6 +323,7 @@ export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
           <label>
             {t("orders.searchLabel")}
             <input
+              className="search-input"
               value={query}
               placeholder={t("orders.searchPlaceholder")}
               onChange={(event) => setQuery(event.target.value)}
@@ -298,8 +407,12 @@ export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
                   <strong>{formatMoney(item.totalMinor, item.currency, locale)}</strong>
                 </span>
                 <span className="orders-row__meta">
-                  <span className="pill">{item.channel}</span>
-                  {statusPill(item.status, t)}
+                  <ChannelPill channel={item.channel} />
+                  {awaitingConfirmation(item, item.fulfillmentStatus ?? null) ? (
+                    <span className="pill pill--warn">{t("website.orders.state.toConfirm")}</span>
+                  ) : (
+                    statusPill(item.status, t)
+                  )}
                   <span className="muted">{formatDateTime(item.placedAt, locale)}</span>
                 </span>
               </button>
@@ -332,10 +445,23 @@ export function OrdersDesk({ client }: { client: TenantCommerceClient }) {
               </button>
             </div>
           ) : order ? (
-            <OrderDetail order={order} returns={returns} returnsRestricted={returnsRestricted} />
+            <OrderDetail
+              order={order}
+              returns={returns}
+              returnsRestricted={returnsRestricted}
+              onReceipt={() => setReceiptFor(order.header.id)}
+            />
           ) : null}
         </section>
       </div>
+      {receiptFor ? (
+        <OrderReceiptModal
+          client={client}
+          orderId={receiptFor}
+          identity={identity}
+          onClose={() => setReceiptFor(null)}
+        />
+      ) : null}
     </main>
   );
 }
@@ -344,17 +470,20 @@ function OrderDetail({
   order,
   returns,
   returnsRestricted,
+  onReceipt,
 }: {
   order: OrderDetailResponse;
   returns: readonly ReturnDetailResponse[];
   returnsRestricted: boolean;
+  onReceipt: () => void;
 }) {
   const { t, locale } = useI18n();
   const currency = order.header.currency;
   const money = (minor: number) => formatMoney(minor, currency, locale);
   const grossSubtotalMinor = order.lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
-  const discountMinor = grossSubtotalMinor - order.header.totalMinor;
   const commerce = order.commerce;
+  const deliveryFeeMinor = commerce?.deliveryFeeMinor ?? 0;
+  const discountMinor = grossSubtotalMinor + deliveryFeeMinor - order.header.totalMinor;
   const fulfilledByLine = new Map(
     order.fulfillmentProgress.lines.map((line) => [line.lineNumber, line]),
   );
@@ -371,9 +500,16 @@ function OrderDetail({
           <p className="muted">{formatDateTime(order.header.placedAt, locale)}</p>
         </div>
         <div className="order-detail__badges">
-          <span className="pill">{order.header.channel}</span>
+          <ChannelPill channel={order.header.channel} />
           {statusPill(order.header.status, t)}
-          {fulfillmentPill(order.fulfillmentProgress.status, t)}
+          {awaitingConfirmation(order.header, order.fulfillmentProgress.status) ? (
+            <span className="pill pill--warn">{t("website.orders.state.toConfirm")}</span>
+          ) : (
+            fulfillmentPill(order.fulfillmentProgress.status, t)
+          )}
+          <button type="button" className="button button--quiet" onClick={onReceipt}>
+            {t("customers.reprint")}
+          </button>
         </div>
       </header>
 
@@ -423,7 +559,9 @@ function OrderDetail({
               <div>
                 <dt>{t("orders.statusLabel")}</dt>
                 <dd>
-                  <span className="pill">{commerce.payment.status}</span>
+                  <span className="pill">
+                    {t(`website.orders.payment.${commerce.payment.status}`)}
+                  </span>
                 </dd>
               </div>
               {commerce.payment.provider ? (
@@ -497,6 +635,12 @@ function OrderDetail({
             <div className="order-totals__discount">
               <span>{t("orders.discount")}</span>
               <strong>−{money(discountMinor)}</strong>
+            </div>
+          ) : null}
+          {deliveryFeeMinor > 0 ? (
+            <div>
+              <span>{t("receipt.deliveryLabel")}</span>
+              <strong>{money(deliveryFeeMinor)}</strong>
             </div>
           ) : null}
           <div className="order-totals__due">

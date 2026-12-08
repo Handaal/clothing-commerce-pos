@@ -1,4 +1,8 @@
-import type { PosContextResponse } from "@shifted/clothing-commerce-sdk";
+import {
+  ReceiptDesignSchema,
+  type PosContextResponse,
+  type ReceiptDesign,
+} from "@shifted/clothing-commerce-sdk";
 
 import type { PosRegister } from "./context";
 
@@ -22,8 +26,16 @@ export interface ReceiptIdentity {
   readonly taxIdentifier: string | null;
   readonly branchName: string;
   readonly branchAddressLines: readonly string[];
-  readonly branchContactLines: readonly string[];
+  readonly branchPhone: string | null;
+  /** The branch footer from before SDK 0.66; prints only while the design has no bottom line. */
   readonly receiptFooter: string | null;
+  /** The business-wide receipt design (SDK 0.66), edited in Settings → Receipt or Admin Mobile. */
+  readonly design: ReceiptDesign;
+}
+
+/** The design to print with; the default one until the POS context has loaded. */
+export function receiptDesignOf(identity: Pick<ReceiptIdentity, "design"> | null): ReceiptDesign {
+  return identity?.design ?? ReceiptDesignSchema.parse({});
 }
 
 function clean(value: string | null): string | null {
@@ -44,16 +56,6 @@ function composeAddressLines(branch: BranchIdentity): readonly string[] {
     .filter((part): part is string => part !== null)
     .join(", ");
   if (locality) lines.push(locality);
-  push(branch.countryCode);
-  return lines;
-}
-
-function composeContactLines(branch: BranchIdentity): readonly string[] {
-  const lines: string[] = [];
-  const phone = clean(branch.contactPhone);
-  const email = clean(branch.contactEmail);
-  if (phone) lines.push(phone);
-  if (email) lines.push(email);
   return lines;
 }
 
@@ -72,7 +74,29 @@ export function receiptIdentity(
     taxIdentifier: clean(business.taxIdentifier),
     branchName: branch.displayName,
     branchAddressLines: composeAddressLines(branch),
-    branchContactLines: composeContactLines(branch),
+    branchPhone: clean(branch.contactPhone),
     receiptFooter: clean(branch.receiptFooter),
+    design: ReceiptDesignSchema.parse(business.receipt ?? {}),
   };
+}
+
+const CACHE_KEY = "pos.receipt-identity";
+
+/** Remembers the receipt heading so a sale made offline prints the same receipt. */
+export function cacheReceiptIdentity(identity: ReceiptIdentity): void {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(identity));
+  } catch {
+    // Storage full or unavailable: offline receipts print without the heading.
+  }
+}
+
+export function cachedReceiptIdentity(): ReceiptIdentity | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null") as ReceiptIdentity | null;
+    if (!value || typeof value.businessName !== "string") return null;
+    return { ...value, design: ReceiptDesignSchema.parse(value.design ?? {}) };
+  } catch {
+    return null;
+  }
 }

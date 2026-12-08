@@ -1,52 +1,69 @@
 import type {
   AssignableStaffRole,
   AssignableStaffScope,
-  EligibleIdentity,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
+import { ApiHttpError } from "@shifted/clothing-commerce-sdk";
 import { useEffect, useRef, useState } from "react";
 
+import { toRosterCache } from "../auth/rosterCache";
+import type { PosAuthBridge, PosRole } from "../../shared/pos-auth";
+import { isPosPinFormat } from "../../shared/pos-auth";
 import { classifyCommerceError } from "../commerce/errors";
+import { currencySymbol, parseMajorToMinor } from "../money";
+import { pickPosScope } from "../settings/PosUsersManager";
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { useModalA11y } from "../shell/useModalA11y";
+import { normalizeUsername } from "./owners";
+import { pickPosRole } from "./posRole";
 
-// Admin flow for adding a staff account. Accounts (identities) are provisioned centrally; here the
-// manager links an already-provisioned identity to this tenant by exact email, then optionally grants
-// a role within an access scope. Mirrors the shifted-cafe staff onboarding, adapted to the identity
-// model: the POS never creates the underlying login, only the tenant membership + role grant.
+// Admin flow for adding a staff member. There are exactly two kinds of staff and neither uses an email:
+//  - "staff"  — no system access. Exists only so they can be clocked in/out and paid (createStaffWithoutLogin).
+//  - "pos"    — a POS sign-in account: username + numeric PIN (createPosLogin, the server-backed pos_pin
+//               provider). The RBAC role/scope binding is auto-mapped exactly like Settings → Users.
+// Both require a monthly salary so every new team member appears in payroll from day one.
+type Kind = "staff" | "pos";
+
 export function AddStaffModal({
   client,
+  currency,
+  rosterBridge,
   onClose,
   onCreated,
 }: {
   client: TenantCommerceClient;
+  currency: string;
+  rosterBridge?: PosAuthBridge;
   onClose: () => void;
   onCreated: (name: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const dialogRef = useModalA11y<HTMLDivElement>(onClose);
 
-  const [email, setEmail] = useState("");
-  const [mode, setMode] = useState<"withoutLogin" | "existingLogin">("withoutLogin");
+  const [kind, setKind] = useState<Kind>("staff");
   const [displayName, setDisplayName] = useState("");
   const [position, setPosition] = useState("");
   const [phone, setPhone] = useState("");
+  const [username, setUsername] = useState("");
+  const [pin, setPin] = useState("");
+  const [posRole, setPosRole] = useState<PosRole>("cashier");
+  const [salary, setSalary] = useState("");
+  const [overtime, setOvertime] = useState("");
+
+  // Each logical step keeps its own stable idempotency key so a retry after a partial failure never
+  // creates a second person.
   const creationKey = useRef(crypto.randomUUID());
   const profileKey = useRef(crypto.randomUUID());
-  const [looking, setLooking] = useState(false);
-  const [candidates, setCandidates] = useState<EligibleIdentity[] | null>(null);
-  const [identityId, setIdentityId] = useState("");
+  // Once set, a retry only finishes the remaining steps — the person is never created twice.
+  const [createdId, setCreatedId] = useState<string | null>(null);
 
   const [roles, setRoles] = useState<AssignableStaffRole[]>([]);
   const [scopes, setScopes] = useState<AssignableStaffScope[]>([]);
-  const [roleId, setRoleId] = useState("");
-  const [accessScopeId, setAccessScopeId] = useState("");
-
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The role + scope catalogs are the canonical, server-backed selection surfaces for a grant.
+  // A POS account must be bound to an RBAC role + scope; load the catalogs once.
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -58,217 +75,251 @@ export function AddStaffModal({
         setRoles(roleList.items);
         setScopes(scopeList.items);
       })
-      .catch(() => {
-        /* Role assignment is optional; a catalog read failure just hides the grant selectors. */
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [client]);
 
-  async function find() {
-    const trimmed = email.trim();
-    if (trimmed === "") return;
-    setLooking(true);
+  const name = displayName.trim();
+  const salaryMinor = parseMajorToMinor(salary);
+  const overtimeMinor = overtime.trim() === "" ? 0 : parseMajorToMinor(overtime);
+  const posReady = kind !== "pos" || (username.trim() !== "" && pin !== "");
+  const canSubmit = !busy && name !== "" && salary.trim() !== "" && posReady;
+
+  function changeKind(next: Kind) {
+    // Switching type is a different intent: never replay the other type's creation key.
+    if (next !== kind && createdId === null) creationKey.current = crypto.randomUUID();
+    setKind(next);
     setError(null);
-    setCandidates(null);
-    setIdentityId("");
-    try {
-      const response = await client.findEligibleStaffIdentitiesByEmail({ email: trimmed });
-      setCandidates(response.items);
-      if (response.items.length === 1) setIdentityId(response.items[0].identityId);
-    } catch (err) {
-      setError(classifyCommerceError(err).message);
-    } finally {
-      setLooking(false);
-    }
   }
 
   async function submit() {
-    if (mode === "existingLogin" && identityId === "") return;
-    if (mode === "withoutLogin" && displayName.trim() === "") return;
+    if (!canSubmit) return;
+    if (salaryMinor === null || overtimeMinor === null) {
+      setError(t("staff.add.salaryInvalid"));
+      return;
+    }
+    const login = kind === "pos" ? normalizeUsername(username) : null;
+    if (kind === "pos" && login === null) {
+      setError(t("posUsers.invalidUsername"));
+      return;
+    }
+    if (kind === "pos" && createdId === null && !isPosPinFormat(pin)) {
+      setError(t("posUsers.invalidPin"));
+      return;
+    }
+    const role = pickPosRole(posRole, roles);
+    const scope = pickPosScope(scopes);
+    if (kind === "pos" && (!role || !scope)) {
+      setError(t("posUsers.saveError"));
+      return;
+    }
     setBusy(true);
     setError(null);
+    let membershipId = createdId;
     try {
-      if (mode === "withoutLogin") {
-        const member = await client.createStaffWithoutLogin({
-          idempotencyKey: creationKey.current,
-          displayName: displayName.trim(),
-        });
+      if (membershipId === null) {
+        const member =
+          kind === "staff"
+            ? await client.createStaffWithoutLogin({
+                idempotencyKey: creationKey.current,
+                displayName: name,
+              })
+            : await client.createPosLogin({
+                idempotencyKey: creationKey.current,
+                username: login!,
+                pin,
+                displayName: name,
+                roleId: role!.roleId,
+                accessScopeId: scope!.accessScopeId,
+                posRole,
+                posPermissions: [],
+              });
+        membershipId = member.membershipId;
+        setCreatedId(membershipId);
+      }
+      if (position.trim() !== "" || phone.trim() !== "") {
         await client.updateStaffProfile({
           idempotencyKey: profileKey.current,
-          membershipId: member.membershipId,
-          displayName: displayName.trim(),
+          membershipId,
+          displayName: name,
           position: position.trim() || null,
           phone: phone.trim() || null,
         });
-        onCreated(member.displayName ?? displayName.trim());
-        return;
       }
-      const member = await client.createStaff({
-        idempotencyKey: crypto.randomUUID(),
-        identityId,
+      // normalHours 0 = use the store's payroll default.
+      await client.setCompensation({
+        membershipId,
+        baseSalaryMinor: salaryMinor,
+        overtimeRateMinor: overtimeMinor,
+        normalHours: 0,
+        currency,
       });
-      // Optional role grant in the same pass once the membership exists.
-      if (roleId !== "" && accessScopeId !== "") {
-        await client.assignStaffRole({
-          idempotencyKey: crypto.randomUUID(),
-          membershipId: member.membershipId,
-          roleId,
-          accessScopeId,
-        });
+      if (kind === "pos" && rosterBridge) {
+        // Keep the pre-auth floor roster in step so the new person can sign in on this till right away.
+        void client
+          .listPosLogins()
+          .then((list) => rosterBridge.replaceRosterCache(toRosterCache(list.items)))
+          .catch(() => undefined);
       }
-      onCreated(member.displayName ?? member.email ?? t("staff.member"));
+      onCreated(name);
     } catch (err) {
-      setError(classifyCommerceError(err).message);
+      if (membershipId !== null) {
+        // The person exists; only the profile or salary is missing. Add again finishes just those steps.
+        setError(t("posUsers.salaryNotSaved"));
+      } else if (
+        err instanceof ApiHttpError &&
+        (err.code === "USERNAME_TAKEN" || err.code === "STAFF_CONFLICT")
+      ) {
+        setError(t("login.usernameTaken"));
+      } else if (err instanceof ApiHttpError && err.code === "INVALID_STAFF") {
+        setError(t("posUsers.invalidUsername"));
+      } else {
+        setError(classifyCommerceError(err).message);
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  const identityLabel = (identity: EligibleIdentity): string =>
-    identity.displayName ?? identity.primaryEmail ?? identity.identityId;
+  const sym = currencySymbol(currency, locale);
+  const created = createdId !== null;
 
   return (
     <div className="staff-modal__scrim" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="staff-modal" ref={dialogRef} onClick={(e) => e.stopPropagation()}>
         <h3>{t("staff.add.title")}</h3>
-        <div className="staff-modal__body">
+        <form
+          className="staff-modal__body"
+          id="add-staff-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
           <label className="field">
             {t("staff.add.accountType")}
-            <Select
+            <Select<Kind>
               ariaLabel={t("staff.add.accountType")}
-              value={mode}
-              onChange={(value) => setMode(value as typeof mode)}
+              value={kind}
+              disabled={created}
+              onChange={changeKind}
               options={[
-                { value: "withoutLogin", label: t("staff.add.withoutLogin") },
-                { value: "existingLogin", label: t("staff.add.existingLogin") },
+                { value: "staff", label: t("staff.add.withoutLogin") },
+                { value: "pos", label: t("staff.add.posAccount") },
               ]}
             />
           </label>
-          {mode === "withoutLogin" ? (
+          <p className="muted">
+            {kind === "staff" ? t("staff.add.withoutLoginHint") : t("staff.add.posAccountHint")}
+          </p>
+
+          <label className="field">
+            {t("staff.col.employee")}
+            <input
+              value={displayName}
+              maxLength={120}
+              autoFocus
+              disabled={created}
+              onChange={(event) => setDisplayName(event.target.value)}
+            />
+          </label>
+
+          {kind === "pos" ? (
             <>
-              <label className="field">
-                {t("staff.col.employee")}
-                <input
-                  value={displayName}
-                  maxLength={120}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                />
-              </label>
-              <label className="field">
-                {t("staff.profile.position")}
-                <input
-                  value={position}
-                  maxLength={80}
-                  onChange={(event) => setPosition(event.target.value)}
-                />
-              </label>
-              <label className="field">
-                {t("staff.profile.phone")}
-                <input
-                  value={phone}
-                  maxLength={30}
-                  onChange={(event) => setPhone(event.target.value)}
-                />
-              </label>
-            </>
-          ) : (
-            <>
-              <p className="muted">{t("staff.add.hint")}</p>
-              <div className="add-product-custom">
-                <input
-                  type="email"
-                  inputMode="email"
-                  autoFocus
-                  placeholder={t("staff.add.emailPlaceholder")}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void find();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="button button--quiet"
-                  onClick={() => void find()}
-                  disabled={looking || email.trim() === ""}
-                >
-                  {looking ? t("staff.add.searching") : t("staff.add.find")}
-                </button>
+              <div className="suppliers-field-row">
+                <label className="field">
+                  {t("login.username")}
+                  <input
+                    value={username}
+                    disabled={created}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  {t("login.pin")}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    value={pin}
+                    disabled={created}
+                    placeholder={t("login.pinRule")}
+                    onChange={(e) => setPin(e.target.value)}
+                  />
+                </label>
               </div>
-
-              {candidates !== null && candidates.length === 0 ? (
-                <p className="staff-empty">{t("staff.add.noMatch")}</p>
-              ) : null}
-
-              {candidates && candidates.length > 0 ? (
-                <div className="staff-identity-list">
-                  {candidates.map((identity) => (
-                    <label className="staff-identity" key={identity.identityId}>
-                      <input
-                        type="radio"
-                        name="identity"
-                        checked={identityId === identity.identityId}
-                        onChange={() => setIdentityId(identity.identityId)}
-                      />
-                      <span>
-                        <strong>{identityLabel(identity)}</strong>
-                        {identity.primaryEmail ? <small>{identity.primaryEmail}</small> : null}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              ) : null}
-
-              {identityId !== "" && roles.length > 0 && scopes.length > 0 ? (
-                <>
-                  <label className="field">
-                    {t("staff.add.role")}
-                    <Select
-                      ariaLabel={t("staff.add.role")}
-                      placeholder={t("staff.add.noRole")}
-                      value={roleId}
-                      onChange={setRoleId}
-                      options={roles.map((r) => ({ value: r.roleId, label: r.roleName }))}
-                    />
-                  </label>
-                  <label className="field">
-                    {t("staff.add.scope")}
-                    <Select
-                      ariaLabel={t("staff.add.scope")}
-                      placeholder={t("staff.add.chooseScope")}
-                      value={accessScopeId}
-                      onChange={setAccessScopeId}
-                      options={scopes.map((s) => ({ value: s.accessScopeId, label: s.scopeName }))}
-                    />
-                  </label>
-                  <p className="muted">{t("staff.add.roleOptional")}</p>
-                </>
-              ) : null}
+              <label className="field">
+                {t("posUsers.colRole")}
+                <Select<PosRole>
+                  ariaLabel={t("posUsers.colRole")}
+                  value={posRole}
+                  disabled={created}
+                  onChange={setPosRole}
+                  options={[
+                    { value: "cashier", label: t("login.role.cashier") },
+                    { value: "admin", label: t("login.role.admin") },
+                  ]}
+                />
+              </label>
             </>
-          )}
+          ) : null}
+
+          <div className="suppliers-field-row">
+            <label className="field">
+              {t("staff.profile.position")}
+              <input
+                value={position}
+                maxLength={80}
+                onChange={(event) => setPosition(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              {t("staff.profile.phone")}
+              <input
+                value={phone}
+                maxLength={30}
+                onChange={(event) => setPhone(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="suppliers-field-row">
+            <label className="field">
+              {t("staff.baseSalary", { sym })}
+              <input
+                inputMode="decimal"
+                value={salary}
+                placeholder="0"
+                onChange={(event) => setSalary(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              {t("staff.overtimeRate", { sym })}
+              <input
+                inputMode="decimal"
+                value={overtime}
+                placeholder="0"
+                onChange={(event) => setOvertime(event.target.value)}
+              />
+            </label>
+          </div>
 
           {error ? (
             <div className="notice notice--error" role="alert">
               {error}
             </div>
           ) : null}
-        </div>
+        </form>
         <div className="staff-modal__actions">
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button
-            className="button"
-            onClick={() => void submit()}
-            disabled={
-              busy || (mode === "withoutLogin" ? displayName.trim() === "" : identityId === "")
-            }
-          >
+          <button className="button" type="submit" form="add-staff-form" disabled={!canSubmit}>
             {busy ? t("staff.add.adding") : t("staff.add.add")}
           </button>
         </div>

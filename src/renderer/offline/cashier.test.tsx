@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -11,11 +11,20 @@ import type {
   OfflineSyncStatus,
 } from "../../shared/offline";
 import { I18nProvider } from "../shell/i18n";
+import { ToastProvider } from "../shell/Toast";
 import { OfflineCashier, syncLabel, waitingSyncCount } from "./cashier";
 
 // OfflineCashier reads language/locale from the i18n context; the test-setup pins it to English.
+function Wrapper({ children }: { children: ReactNode }) {
+  return (
+    <I18nProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </I18nProvider>
+  );
+}
+
 function render(ui: ReactElement, options?: Parameters<typeof rtlRender>[1]) {
-  return rtlRender(ui, { wrapper: I18nProvider, ...options });
+  return rtlRender(ui, { wrapper: Wrapper, ...options });
 }
 
 afterEach(cleanup);

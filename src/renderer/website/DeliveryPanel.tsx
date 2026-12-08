@@ -9,6 +9,7 @@ import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { defaultWebsiteBrandId, websiteBrandFirst } from "./website-brand";
 
 export type DeliveryClient = Pick<
   TenantCommerceClient,
@@ -42,7 +43,9 @@ export function DeliveryPanel({
   canManage: boolean;
 }) {
   const { t } = useI18n();
-  const [brands, setBrands] = useState<{ id: string; name: string }[] | null>(null);
+  const [brands, setBrands] = useState<
+    { id: string; name: string; isWebsiteBrand: boolean }[] | null
+  >(null);
   const [brandId, setBrandId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,12 +57,15 @@ export function DeliveryPanel({
         client.listBrands({ limit: 100 }),
       ]);
       const names = new Map(list.items.map((b) => [b.id, b.displayName]));
-      const rows = settings.items.map((s) => ({
-        id: s.brandId,
-        name: names.get(s.brandId) ?? s.brandId,
-      }));
+      const rows = websiteBrandFirst(
+        settings.items.map((s) => ({
+          id: s.brandId,
+          name: names.get(s.brandId) ?? s.brandId,
+          isWebsiteBrand: s.isWebsiteBrand === true,
+        })),
+      );
       setBrands(rows);
-      setBrandId((current) => current ?? rows[0]?.id ?? null);
+      setBrandId((current) => current ?? defaultWebsiteBrandId(rows));
     } catch (err) {
       setError(describeWebsiteError(err, t));
     }
@@ -94,10 +100,27 @@ export function DeliveryPanel({
               onClick={() => setBrandId(b.id)}
             >
               {b.name}
+              {b.isWebsiteBrand ? (
+                <span className="pill pill--good website-brand-pill">
+                  {t("website.brand.live")}
+                </span>
+              ) : null}
             </button>
           ))}
         </nav>
       ) : null}
+      {(() => {
+        const live = brands.find((b) => b.isWebsiteBrand);
+        return live && brandId && brandId !== live.id ? (
+          <p
+            className="notice notice--warning website-inline-notice"
+            role="status"
+            data-testid="website-not-live-brand"
+          >
+            {t("website.brand.notLiveNote", { brand: live.name })}
+          </p>
+        ) : null;
+      })()}
       {brandId ? (
         <BrandDelivery key={brandId} client={client} brandId={brandId} canManage={canManage} />
       ) : null}
@@ -207,7 +230,7 @@ function BrandDelivery({
         <small className="muted">{t("website.delivery.thresholdHint")}</small>
       </label>
       {zones.map((zone, index) => (
-        <div className="button-row" key={index} data-testid={`website-zone-${index}`}>
+        <div className="website-zone-row" key={index} data-testid={`website-zone-${index}`}>
           <input
             aria-label={t("website.delivery.code")}
             placeholder="EG-C"

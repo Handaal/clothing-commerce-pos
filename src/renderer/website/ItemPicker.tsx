@@ -66,6 +66,7 @@ export function ItemPicker({
         <label className="field">
           {label}
           <input
+            className="search-input"
             type="search"
             value={search}
             placeholder={t("website.picker.search")}

@@ -4,6 +4,7 @@ import { classifyCommerceError } from "../commerce/errors";
 import { useI18n } from "../shell/i18n";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
+import { isOwner } from "./owners";
 
 type ProfileEdit = {
   membershipId: string;
@@ -27,10 +28,15 @@ function ProfileDialog({ children, onClose }: { children: ReactNode; onClose: ()
 export function StaffProfilesPanel({
   client,
   staff,
+  salaried,
+  onSetSalary,
   onChanged,
 }: {
   client: TenantCommerceClient;
   staff: StaffSummary[];
+  /** Members with a salary. Payroll only lists people who have one, so the rest are offered "Set salary". */
+  salaried: ReadonlySet<string>;
+  onSetSalary: (member: StaffSummary) => void;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -102,14 +108,24 @@ export function StaffProfilesPanel({
             {staff.map((member) => (
               <tr key={member.membershipId}>
                 <td>
-                  <strong>{member.displayName ?? member.email ?? t("staff.member")}</strong>
+                  <strong>{member.displayName ?? t("staff.member")}</strong>
+                  {isOwner(member) ? (
+                    <>
+                      {" "}
+                      <span className="pill pill--good">{t("posUsers.owner")}</span>
+                    </>
+                  ) : null}
+                  {member.status === "active" && !salaried.has(member.membershipId) ? (
+                    <>
+                      {" "}
+                      <span className="pill pill--bad">{t("staff.noSalary")}</span>
+                    </>
+                  ) : null}
                 </td>
                 <td>{member.position || "—"}</td>
                 <td>{member.phone || "—"}</td>
                 <td>
-                  {member.roles.length > 0 || member.email
-                    ? t("staff.profile.login")
-                    : t("staff.add.withoutLogin")}
+                  {member.roles.length > 0 ? t("staff.profile.login") : t("staff.add.withoutLogin")}
                 </td>
                 <td className="end">
                   <button
@@ -127,7 +143,12 @@ export function StaffProfilesPanel({
                   >
                     {t("staff.profile.edit")}
                   </button>
-                  {member.status === "active" && member.roles.length === 0 && !member.email ? (
+                  {member.status === "active" && !salaried.has(member.membershipId) ? (
+                    <button className="link" disabled={busy} onClick={() => onSetSalary(member)}>
+                      {t("staff.setSalary")}
+                    </button>
+                  ) : null}
+                  {member.status === "active" && member.roles.length === 0 ? (
                     <button
                       className="link"
                       disabled={busy}

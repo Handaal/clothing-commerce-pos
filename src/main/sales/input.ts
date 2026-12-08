@@ -60,6 +60,30 @@ function parseCustomer(value: unknown): { name: string; phone: string } {
   };
 }
 
+// Cashier ("instant") discount: a percentage in basis points (1..10000) or a fixed amount. The API
+// derives the authoritative amount; this only keeps a malformed one out of the durable journal.
+function parseManualDiscount(value: unknown): NonNullable<ConnectedSaleIntent["manualDiscount"]> {
+  if (!value || typeof value !== "object") throw new TypeError("manualDiscount is invalid.");
+  const discount = value as Record<string, unknown>;
+  const reason =
+    discount.reason === undefined || discount.reason === null
+      ? undefined
+      : boundedString(discount.reason, "manualDiscount.reason");
+  if (discount.kind === "percentage") {
+    const percentBp = safePositiveInteger(discount.percentBp, "manualDiscount.percentBp");
+    if (percentBp > 10_000) throw new TypeError("manualDiscount.percentBp is invalid.");
+    return { kind: "percentage", percentBp, ...(reason !== undefined ? { reason } : {}) };
+  }
+  if (discount.kind === "fixed_amount") {
+    return {
+      kind: "fixed_amount",
+      amountMinor: safePositiveInteger(discount.amountMinor, "manualDiscount.amountMinor"),
+      ...(reason !== undefined ? { reason } : {}),
+    };
+  }
+  throw new TypeError("manualDiscount.kind is invalid.");
+}
+
 export function parseConnectedSaleSession(value: unknown): ConnectedSaleSession {
   if (!value || typeof value !== "object")
     throw new TypeError("Connected sale session is invalid.");
@@ -102,6 +126,10 @@ export function parseConnectedSaleIntent(value: unknown): ConnectedSaleIntent {
     input.amountPaidMinor === undefined || input.amountPaidMinor === null
       ? undefined
       : safeNonNegativeInteger(input.amountPaidMinor, "amountPaidMinor");
+  const manualDiscount =
+    input.manualDiscount === undefined || input.manualDiscount === null
+      ? undefined
+      : parseManualDiscount(input.manualDiscount);
   return {
     registerId: boundedString(input.registerId, "registerId"),
     expectedTotalMinor: safeNonNegativeInteger(input.expectedTotalMinor, "expectedTotalMinor"),
@@ -118,5 +146,6 @@ export function parseConnectedSaleIntent(value: unknown): ConnectedSaleIntent {
     ...(promotionCode !== undefined ? { promotionCode } : {}),
     ...(customer !== undefined ? { customer } : {}),
     ...(amountPaidMinor !== undefined ? { amountPaidMinor } : {}),
+    ...(manualDiscount !== undefined ? { manualDiscount } : {}),
   };
 }

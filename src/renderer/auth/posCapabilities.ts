@@ -32,7 +32,9 @@ export function capabilitiesForOperator(operator: PosUser | null): Capabilities 
     vouchers: granted.has("vouchers"),
     website: granted.has("website"),
     suppliers: granted.has("suppliers"),
-    staff: granted.has("staff"),
+    // Never for a cashier, even if an older account still has it saved: the server gives cashiers no staff,
+    // attendance or payroll access, so the desk could not load anything (see staff/owners.ts).
+    staff: false,
     activity: granted.has("activity"),
     settings: granted.has("settings"),
   };

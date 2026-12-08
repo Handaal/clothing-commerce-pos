@@ -1,6 +1,7 @@
 import type { InventoryLocation, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
 import { useEffect, useMemo, useState } from "react";
 
+import { loadActiveCategories, newCategorySlug } from "../catalog/categories";
 import { classifyCommerceError } from "../commerce/errors";
 import { BUSINESS_CURRENCY, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
@@ -23,7 +24,11 @@ interface Brand {
 
 interface Category {
   id: string;
+  parentId: string | null;
+  /** Own name ("Slim fit"). */
   name: string;
+  /** Path label ("Men › Denim"). */
+  label: string;
 }
 
 // SKU-safe token: uppercase alphanumerics and dashes only.
@@ -70,6 +75,11 @@ export function AddProductModal({
   const [categoryId, setCategoryId] = useState("");
   const [newCategory, setNewCategory] = useState("");
   const [addingCategory, setAddingCategory] = useState(false);
+  // Optional subcategory under the chosen category (e.g. Jeans › Slim fit). The product is filed under
+  // the most specific one, so the website can filter by category and then subcategory.
+  const [subcategoryId, setSubcategoryId] = useState("");
+  const [newSubcategory, setNewSubcategory] = useState("");
+  const [addingSubcategory, setAddingSubcategory] = useState(false);
   const [styleCode, setStyleCode] = useState("");
   const [price, setPrice] = useState("");
   const [cost, setCost] = useState("");
@@ -103,18 +113,16 @@ export function AddProductModal({
     };
   }, [client]);
 
-  // Categories are the API's tenant-wide collections; the cashier picks one or creates a new one
-  // inline. Classification is optional, so a product may be created with no category.
+  // Categories are the catalogue categories the till, the Storefront menu and Admin Mobile all group by
+  // (not collections). The cashier picks one or creates a new one inline. Classification is optional,
+  // so a product may be created with no category.
   useEffect(() => {
     let active = true;
-    void client
-      .listCollections()
-      .then((response) => {
+    void loadActiveCategories(client)
+      .then((items) => {
         if (!active) return;
         setCategories(
-          response.collections
-            .filter((c) => c.status !== "archived")
-            .map((c) => ({ id: c.id, name: c.name })),
+          items.map((c) => ({ id: c.id, parentId: c.parentId, name: c.name, label: c.label })),
         );
       })
       .catch((err) => active && setError(classifyCommerceError(err).message));
@@ -156,28 +164,70 @@ export function AddProductModal({
     }
   }
 
+  async function createLiveCategory(label: string, parentId: string | null): Promise<string> {
+    const created = await client.createCategory({
+      idempotencyKey: crypto.randomUUID(),
+      name: label,
+      slug: newCategorySlug(label),
+      ...(parentId ? { parentId } : {}),
+    });
+    // Make sure the new category is live so the till and the website group by it.
+    if (created.status !== "active") {
+      await client.setCategoryStatus({
+        idempotencyKey: crypto.randomUUID(),
+        categoryId: created.categoryId,
+        status: "active",
+      });
+    }
+    return created.categoryId;
+  }
+
+  async function addSubcategory() {
+    const label = newSubcategory.trim();
+    if (label === "" || !categoryId) return setError(t("inventory.add.err.subcategory"));
+    setError(null);
+    setAddingSubcategory(true);
+    try {
+      const id = await createLiveCategory(label, categoryId);
+      const parent = categories.find((c) => c.id === categoryId);
+      setCategories((current) => [
+        ...current,
+        { id, parentId: categoryId, name: label, label: `${parent?.label ?? ""} › ${label}` },
+      ]);
+      setSubcategoryId(id);
+      setNewSubcategory("");
+    } catch (err) {
+      setError(classifyCommerceError(err).message);
+    } finally {
+      setAddingSubcategory(false);
+    }
+  }
+
   async function addCategory() {
     const label = newCategory.trim();
     if (label === "") return setError(t("inventory.add.err.category"));
     setError(null);
     setAddingCategory(true);
     try {
-      const slug = `${slugify(label) || "category"}-${Date.now().toString(36).slice(-4)}`;
-      const created = await client.createCollection({
+      const created = await client.createCategory({
         idempotencyKey: crypto.randomUUID(),
         name: label,
-        slug,
+        slug: newCategorySlug(label),
       });
-      // Newly created collections start as draft; activate so they classify active stock.
+      // Make sure the new category is live so the till and the website group by it.
       if (created.status !== "active") {
-        await client.setCollectionStatus({
+        await client.setCategoryStatus({
           idempotencyKey: crypto.randomUUID(),
-          collectionId: created.collectionId,
+          categoryId: created.categoryId,
           status: "active",
         });
       }
-      setCategories((current) => [...current, { id: created.collectionId, name: label }]);
-      setCategoryId(created.collectionId);
+      setCategories((current) => [
+        ...current,
+        { id: created.categoryId, parentId: null, name: label, label },
+      ]);
+      setCategoryId(created.categoryId);
+      setSubcategoryId("");
       setNewCategory("");
     } catch (err) {
       setError(classifyCommerceError(err).message);
@@ -185,6 +235,22 @@ export function AddProductModal({
       setAddingCategory(false);
     }
   }
+
+  // Category picker: top-level categories and their direct children (e.g. "Men › Denim"); the
+  // subcategory picker then offers the chosen category's own children (e.g. "Slim fit").
+  const mainCategories = useMemo(() => {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    return categories
+      .filter((c) => c.parentId === null || byId.get(c.parentId)?.parentId === null)
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [categories]);
+  const subcategories = useMemo(
+    () =>
+      categories
+        .filter((c) => c.parentId === categoryId && categoryId !== "")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [categories, categoryId],
+  );
 
   const chosenSizes = useMemo(
     () => [...apparel, ...shoes].filter((size) => enabled[size]),
@@ -262,11 +328,16 @@ export function AddProductModal({
 
       for (const variant of variants) {
         setProgress(t("inventory.add.progress.variant", { sku: variant.sku }));
+        // Each size must carry a real "Size" option value. A variant created with no options gets the
+        // product's single "default" option signature, so a second size would collide with the first
+        // (unique per product) and the whole creation would fail.
         const createdVariant = await client.createVariant({
           idempotencyKey: crypto.randomUUID(),
           productId,
           sku: variant.sku,
-          ...(variant.label ? { displayName: variant.label } : {}),
+          ...(variant.label
+            ? { displayName: variant.label, options: [{ name: "Size", value: variant.label }] }
+            : {}),
         });
         await client.setVariantPrice({
           idempotencyKey: crypto.randomUUID(),
@@ -291,18 +362,14 @@ export function AddProductModal({
         }
       }
 
-      if (categoryId) {
+      const filedUnder = subcategoryId || categoryId;
+      if (filedUnder) {
         setProgress(t("inventory.add.progress.category"));
-        // setCollectionProducts replaces the whole membership set, so read the current members and
-        // append this product rather than overwriting the collection.
-        const detail = await client.getCollection(categoryId);
-        if (!detail.productIds.includes(productId)) {
-          await client.setCollectionProducts({
-            idempotencyKey: crypto.randomUUID(),
-            collectionId: categoryId,
-            productIds: [...detail.productIds, productId],
-          });
-        }
+        await client.setProductCategories({
+          idempotencyKey: crypto.randomUUID(),
+          productId,
+          categoryIds: [filedUnder],
+        });
       }
 
       // The product is already created, priced and stocked at this point. Listing it online is a
@@ -400,10 +467,13 @@ export function AddProductModal({
                 ariaLabel={t("inventory.add.category")}
                 placeholder={t("inventory.add.chooseCategory")}
                 value={categoryId}
-                onChange={setCategoryId}
+                onChange={(next) => {
+                  setCategoryId(next);
+                  setSubcategoryId("");
+                }}
                 options={[
                   { value: "", label: t("inventory.add.chooseCategory") },
-                  ...categories.map((c) => ({ value: c.id, label: c.name })),
+                  ...mainCategories.map((c) => ({ value: c.id, label: c.label })),
                 ]}
               />
             </label>
@@ -431,6 +501,48 @@ export function AddProductModal({
               </div>
             </div>
           </div>
+
+          {categoryId ? (
+            <div className="add-product-grid2">
+              <label className="field">
+                {t("inventory.add.subcategory")}
+                <Select
+                  ariaLabel={t("inventory.add.subcategory")}
+                  placeholder={t("inventory.add.chooseSubcategory")}
+                  value={subcategoryId}
+                  onChange={setSubcategoryId}
+                  options={[
+                    { value: "", label: t("inventory.add.chooseSubcategory") },
+                    ...subcategories.map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                />
+              </label>
+              <div className="field">
+                {t("inventory.add.newSubcategory")}
+                <div className="add-product-custom">
+                  <input
+                    value={newSubcategory}
+                    placeholder={t("inventory.add.subcategoryExample")}
+                    onChange={(e) => setNewSubcategory(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void addSubcategory();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="button button--quiet"
+                    disabled={addingSubcategory || newSubcategory.trim() === ""}
+                    onClick={() => void addSubcategory()}
+                  >
+                    {t("inventory.add.addCategory")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           <div className="add-product-grid2">
             <label className="field">

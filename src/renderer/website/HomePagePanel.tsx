@@ -4,7 +4,7 @@ import type {
   StorefrontContent,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
-import { CommerceSdkError } from "@shifted/clothing-commerce-sdk";
+import { ApiHttpError, CommerceSdkError } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
@@ -24,7 +24,9 @@ import {
   type StorefrontContentForm,
 } from "./content-form";
 import { describeWebsiteError } from "./errors";
+import { HeroProductSection } from "./HeroProductSection";
 import { ItemPicker } from "./ItemPicker";
+import { productMeta } from "./product-meta";
 
 export type HomePageClient = Pick<
   TenantCommerceClient,
@@ -33,6 +35,7 @@ export type HomePageClient = Pick<
   | "createStorefrontHeroImageIntent"
   | "listProducts"
   | "listCollections"
+  | "listProductMedia"
 >;
 
 type CollectionItem = CollectionListResponse["collections"][number];
@@ -87,7 +90,15 @@ export function HomePagePanel({
         </button>
       </div>
     );
-  return <HomePageEditor client={client} initial={content} fetchImpl={fetchImpl} />;
+  return (
+    <HomePageEditor
+      key={content.updatedAt ?? "new"}
+      client={client}
+      initial={content}
+      fetchImpl={fetchImpl}
+      onReload={() => void load()}
+    />
+  );
 }
 
 function useCatalogLists(client: HomePageClient) {
@@ -119,10 +130,13 @@ function HomePageEditor({
   client,
   initial,
   fetchImpl,
+  onReload,
 }: {
   client: HomePageClient;
   initial: StorefrontContent;
   fetchImpl: typeof globalThis.fetch;
+  /** Re-read the live home page (after someone else saved it). */
+  onReload: () => void;
 }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -130,9 +144,15 @@ function HomePageEditor({
   const [form, setForm] = useState<StorefrontContentForm>(saved);
   const [errors, setErrors] = useState<StorefrontContentErrors>({});
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  // The version this editor started from: a save made from an older copy is refused (409) instead of
+  // silently replacing someone else's change from the other app or another till.
+  const [version, setVersion] = useState<string | null>(initial.updatedAt);
+  const [stale, setStale] = useState(false);
+  const [uploading, setUploading] = useState<"image" | "mobileImage" | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [mobilePreview, setMobilePreview] = useState<string | null>(null);
+  const mobileFileInput = useRef<HTMLInputElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const lists = useCatalogLists(client);
@@ -153,14 +173,14 @@ function HomePageEditor({
     setErrors((current) => ({ ...current, [key]: undefined }));
   }
 
-  async function uploadImage(file: File) {
+  async function uploadImage(file: File, target: "image" | "mobileImage" = "image") {
     setUploadError(null);
     const contentType = file.type as HeroContentType;
     if (!HERO_TYPES.includes(contentType)) {
       setUploadError(t("website.home.imageType"));
       return;
     }
-    setUploading(true);
+    setUploading(target);
     try {
       const intent = await client.createStorefrontHeroImageIntent({
         contentType,
@@ -174,8 +194,10 @@ function HomePageEditor({
       });
       if (!response.ok)
         throw new Error(t("website.home.uploadFailed", { status: response.status }));
-      update("image", { bucket: intent.bucket, path: intent.path });
-      setPreview(typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null);
+      update(target, { bucket: intent.bucket, path: intent.path });
+      const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null;
+      if (target === "image") setPreview(url);
+      else setMobilePreview(url);
       toast.success(t("website.home.imageUploaded"));
     } catch (err) {
       // SDK failures get the shared wording; local upload failures already carry translated copy.
@@ -185,7 +207,7 @@ function HomePageEditor({
           : err.message,
       );
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   }
 
@@ -199,21 +221,23 @@ function HomePageEditor({
     setSaving(true);
     try {
       const result = await client.updateStorefrontContent({
-        ...buildContentRequest(form),
+        ...buildContentRequest(form, version),
         idempotencyKey: crypto.randomUUID(),
       });
       const nextForm = contentToForm(result);
+      setVersion(result.updatedAt);
       setSaved(nextForm);
       setForm(nextForm);
       toast.success(t("website.home.saved"));
     } catch (err) {
+      if (err instanceof ApiHttpError && err.code === "STOREFRONT_CONTENT_CHANGED") setStale(true);
       toast.error(describeWebsiteError(err, t));
     } finally {
       setSaving(false);
     }
   }
 
-  const busy = saving || uploading;
+  const busy = saving || uploading !== null;
   const textField = (
     key: keyof typeof CONTENT_LIMITS,
     labelKey: string,
@@ -260,7 +284,43 @@ function HomePageEditor({
           <h2>{t("website.home.hero")}</h2>
         </div>
         <div className="settings-grid">
-          <div className="website-hero-image settings-grid__wide" data-testid="website-hero-image">
+          <div
+            className="hero-layout-choice settings-grid__wide"
+            role="radiogroup"
+            aria-label={t("website.home.layout")}
+          >
+            {(
+              [
+                ["split", "website.home.layoutSplit", "website.home.layoutSplitHint"],
+                ["full_image", "website.home.layoutFull", "website.home.layoutFullHint"],
+              ] as const
+            ).map(([value, label, hint]) => (
+              <button
+                type="button"
+                key={value}
+                role="radio"
+                aria-checked={form.layout === value}
+                className={`hero-layout-card${form.layout === value ? " is-active" : ""}`}
+                disabled={busy}
+                data-testid={`website-hero-layout-${value}`}
+                onClick={() => update("layout", value)}
+              >
+                <span
+                  className={`hero-layout-thumb hero-layout-thumb--${value}`}
+                  aria-hidden="true"
+                >
+                  <span />
+                  <span />
+                </span>
+                <strong>{t(label)}</strong>
+                <small>{t(hint)}</small>
+              </button>
+            ))}
+          </div>
+          <div
+            className={`website-hero-image settings-grid__wide${form.layout === "full_image" ? " website-hero-image--wide" : ""}`}
+            data-testid="website-hero-image"
+          >
             {preview ? (
               <img src={preview} alt={form.imageAlt || t("website.home.heroImage")} />
             ) : (
@@ -290,7 +350,7 @@ function HomePageEditor({
               disabled={busy}
               onClick={() => fileInput.current?.click()}
             >
-              {uploading
+              {uploading === "image"
                 ? t("website.home.uploading")
                 : form.image
                   ? t("website.home.replaceImage")
@@ -315,6 +375,68 @@ function HomePageEditor({
             <p className="website-field-error settings-grid__wide" role="alert">
               {uploadError}
             </p>
+          ) : errors.image ? (
+            <p className="website-field-error settings-grid__wide" role="alert">
+              {fieldError(errors.image)}
+            </p>
+          ) : null}
+          {form.layout === "full_image" ? (
+            <div className="hero-mobile-image settings-grid__wide">
+              <div className="hero-mobile-image__preview" data-testid="website-hero-mobile-image">
+                {mobilePreview ? (
+                  <img src={mobilePreview} alt={t("website.home.mobileImage")} />
+                ) : (
+                  <span className="muted">
+                    {form.mobileImage
+                      ? t("website.home.imageSaved", { path: form.mobileImage.path })
+                      : t("website.home.noMobileImage")}
+                  </span>
+                )}
+              </div>
+              <div>
+                <strong>{t("website.home.mobileImage")}</strong>
+                <p className="muted">{t("website.home.mobileImageHint")}</p>
+                <div className="button-row">
+                  <input
+                    ref={mobileFileInput}
+                    type="file"
+                    hidden
+                    accept={HERO_TYPES.join(",")}
+                    data-testid="website-hero-mobile-file"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) void uploadImage(file, "mobileImage");
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="button button--quiet"
+                    disabled={busy}
+                    onClick={() => mobileFileInput.current?.click()}
+                  >
+                    {uploading === "mobileImage"
+                      ? t("website.home.uploading")
+                      : form.mobileImage
+                        ? t("website.home.replaceImage")
+                        : t("website.home.chooseImage")}
+                  </button>
+                  {form.mobileImage ? (
+                    <button
+                      type="button"
+                      className="link link--danger"
+                      disabled={busy}
+                      onClick={() => {
+                        update("mobileImage", null);
+                        setMobilePreview(null);
+                      }}
+                    >
+                      {t("website.home.removeImage")}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
           ) : null}
           {form.image
             ? textField("imageAlt", "website.home.imageAlt", {
@@ -339,6 +461,16 @@ function HomePageEditor({
             placeholder: "/catalog",
             hint: t("website.home.ctaHrefHint"),
           })}
+          {form.layout === "split" ? (
+            <HeroProductSection
+              client={client}
+              form={form}
+              products={lists.products}
+              busy={busy}
+              labelError={errors.heroProductLabel}
+              update={update}
+            />
+          ) : null}
         </div>
       </section>
 
@@ -368,7 +500,7 @@ function HomePageEditor({
                 items={lists.products.map((item) => ({
                   id: item.id,
                   name: item.name,
-                  meta: item.status === "active" ? item.styleCode : item.status,
+                  meta: productMeta(item, t),
                 }))}
                 selected={form.featuredProductIds}
                 onChange={(value) => update("featuredProductIds", value)}
@@ -414,6 +546,14 @@ function HomePageEditor({
         </div>
       </section>
 
+      {stale ? (
+        <div className="notice notice--warning" role="alert" data-testid="website-home-stale">
+          <span>{t("website.home.changedElsewhere")}</span>
+          <button className="button button--quiet" onClick={onReload}>
+            {t("website.home.reloadLatest")}
+          </button>
+        </div>
+      ) : null}
       <div className="website-savebar">
         {dirty ? <span className="pill pill--warn">{t("website.unsaved")}</span> : null}
         <button

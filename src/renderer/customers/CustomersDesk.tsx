@@ -1,20 +1,29 @@
 import type {
   CustomerDetailResponse,
+  CustomerDuesResponse,
   CustomerListResponse,
   CustomerOrdersResponse,
+  CustomerPaymentMethod,
   CustomerPaymentsResponse,
+  CustomerRemindersResponse,
   OrderSummary,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
+import { useExportSource } from "../export/ExportContext";
+import { joinSubtitle } from "../export/helpers";
 import { formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { formatDate, formatDateTime } from "../format";
 import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { useI18n, type TVars } from "../shell/i18n";
+import { ChannelPill } from "../orders/ChannelPill";
 import { SkeletonLines } from "../shell/Skeleton";
+import { CustomerReminders } from "./CustomerReminders";
 import { OrderReceiptModal } from "./OrderReceiptModal";
+
+const PAYMENT_METHODS: readonly CustomerPaymentMethod[] = ["cash", "card", "instapay", "wallet"];
 
 type CustomerItem = CustomerListResponse["items"][number];
 type T = (key: string, vars?: TVars) => string;
@@ -48,6 +57,10 @@ export function CustomersDesk({
   const [detail, setDetail] = useState<CustomerDetailResponse | null>(null);
   const [orders, setOrders] = useState<CustomerOrdersResponse | null>(null);
   const [payments, setPayments] = useState<CustomerPaymentsResponse | null>(null);
+  const [reminders, setReminders] = useState<CustomerRemindersResponse | null>(null);
+  // Who owes money (with overdue flags), for the list badges and the "owes money" filter.
+  const [dues, setDues] = useState<CustomerDuesResponse | null>(null);
+  const [owingOnly, setOwingOnly] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
@@ -56,6 +69,10 @@ export function CustomersDesk({
     async (search: string) => {
       setListLoading(true);
       setListError(null);
+      void client
+        .listCustomerDues()
+        .then(setDues)
+        .catch(() => setDues(null));
       try {
         setList(
           await client.listCustomers({
@@ -102,15 +119,18 @@ export function CustomersDesk({
       setDetail(null);
       setOrders(null);
       setPayments(null);
+      setReminders(null);
       try {
-        const [profile, history, paid] = await Promise.all([
+        const [profile, history, paid, promised] = await Promise.all([
           client.getCustomer(id),
           client.listCustomerOrders(id, { limit: 50 }),
           client.listCustomerPayments(id),
+          client.listCustomerReminders({ customerId: id }).catch(() => null),
         ]);
         setDetail(profile);
         setOrders(history);
         setPayments(paid);
+        setReminders(promised);
       } catch (err) {
         setDetailError(classifyCommerceError(err).message);
       } finally {
@@ -130,6 +150,98 @@ export function CustomersDesk({
   }, [client, selectedId, orders]);
 
   const items: readonly CustomerItem[] = list?.items ?? [];
+  const owing = (dues?.items ?? []).filter((due) => due.outstandingMinor > 0);
+  const overdueIds = new Set(owing.filter((due) => due.isOverdue).map((due) => due.customerId));
+  const owedTotal = owing.reduce((sum, due) => sum + due.outstandingMinor, 0);
+  const needle = query.trim().toLowerCase();
+  const needleDigits = needle.replace(/[^+0-9]/g, "");
+  const owingShown = owing
+    .filter(
+      (due) =>
+        needle === "" ||
+        due.customerName.toLowerCase().includes(needle) ||
+        (needleDigits !== "" && due.phone.includes(needleDigits)),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.isOverdue) - Number(a.isOverdue) || b.outstandingMinor - a.outstandingMinor,
+    );
+
+  // Export (PDF / Excel): the list in view — every customer, or only those who owe.
+  useExportSource(() => {
+    const money = (minor: number, cur?: string | null) =>
+      formatMoney(minor, cur ?? currency, locale);
+    if (owingOnly) {
+      return {
+        title: t("customers.owingTitle"),
+        subtitle: joinSubtitle(needle ? query.trim() : null),
+        filename: t("customers.owingTitle"),
+        sections: [
+          {
+            head: [
+              t("export.col.name"),
+              t("export.col.phone"),
+              t("export.col.status"),
+              t("customers.outstanding"),
+            ],
+            alignEnd: [3],
+            body: owingShown.map((due) => [
+              due.customerName,
+              due.phone,
+              due.isOverdue
+                ? t("customers.overdue")
+                : due.nextDueDate
+                  ? t("customers.promisedByDate", { date: formatDate(due.nextDueDate, locale) })
+                  : t("customers.noDate"),
+              money(due.outstandingMinor, due.currency),
+            ]),
+            foot: [
+              t("export.total"),
+              String(owingShown.length),
+              "",
+              money(owingShown.reduce((sum, due) => sum + due.outstandingMinor, 0)),
+            ],
+          },
+        ],
+      };
+    }
+    return {
+      title: t("customers.all"),
+      subtitle: joinSubtitle(
+        needle ? query.trim() : null,
+        list?.pageInfo.hasMore ? t("export.loadedOnly", { count: items.length }) : null,
+      ),
+      filename: t("nav.customers"),
+      sections: [
+        {
+          head: [
+            t("export.col.name"),
+            t("export.col.phone"),
+            t("customers.orders"),
+            t("customers.totalSpentCol"),
+            t("customers.outstanding"),
+          ],
+          alignEnd: [2, 3, 4],
+          body: items.map((customer) => [
+            customer.name,
+            customer.phone,
+            customer.orderCount,
+            money(customer.totalSpentMinor, customer.currency),
+            customer.outstandingMinor > 0
+              ? money(customer.outstandingMinor, customer.currency)
+              : "—",
+          ]),
+          foot: [
+            t("export.total"),
+            String(items.length),
+            items.reduce((sum, customer) => sum + customer.orderCount, 0),
+            money(items.reduce((sum, customer) => sum + customer.totalSpentMinor, 0)),
+            money(items.reduce((sum, customer) => sum + customer.outstandingMinor, 0)),
+          ],
+        },
+      ],
+    };
+  });
 
   return (
     <main className="orders-shell">
@@ -142,6 +254,7 @@ export function CustomersDesk({
           <label>
             {t("customers.searchLabel")}
             <input
+              className="search-input"
               value={query}
               placeholder={t("customers.searchPlaceholder")}
               onChange={(event) => setQuery(event.target.value)}
@@ -162,20 +275,83 @@ export function CustomersDesk({
         </div>
       ) : null}
 
+      {owing.length > 0 ? (
+        <div className="customer-dues-banner" data-testid="customer-dues-banner">
+          <span>
+            {t("customers.owingSummary", {
+              count: owing.length,
+              amount: formatMoney(owedTotal, owing[0]?.currency ?? currency, locale),
+            })}
+            {overdueIds.size > 0 ? (
+              <span className="pill pill--bad">
+                {t("customers.overdueCount", { count: overdueIds.size })}
+              </span>
+            ) : null}
+          </span>
+          <button
+            type="button"
+            className={`button ${owingOnly ? "button--complete" : "button--quiet"}`}
+            aria-pressed={owingOnly}
+            onClick={() => setOwingOnly((value) => !value)}
+          >
+            {owingOnly ? t("customers.showAll") : t("customers.showOwing")}
+          </button>
+        </div>
+      ) : null}
+
       <div className="orders-layout">
         <section className="orders-list staff-card">
           <div className="staff-card__head">
-            <h2>{t("customers.all")}</h2>
-            <span>{list ? t("orders.loaded", { count: list.items.length }) : ""}</span>
+            <h2>{owingOnly ? t("customers.owingTitle") : t("customers.all")}</h2>
+            <span>
+              {owingOnly
+                ? t("orders.loaded", { count: owingShown.length })
+                : list
+                  ? t("orders.loaded", { count: list.items.length })
+                  : ""}
+            </span>
           </div>
           <div className="orders-list__body">
-            {listLoading ? <SkeletonLines lines={6} label={t("customers.loading")} /> : null}
-            {!listLoading && items.length === 0 ? (
+            {owingOnly
+              ? owingShown.map((due) => (
+                  <button
+                    key={due.customerId}
+                    type="button"
+                    className={`orders-row${due.customerId === selectedId ? " orders-row--active" : ""}`}
+                    onClick={() => void openCustomer(due.customerId)}
+                  >
+                    <span className="orders-row__top">
+                      <strong>{due.customerName}</strong>
+                      <strong>
+                        {formatMoney(due.outstandingMinor, due.currency ?? currency, locale)}
+                      </strong>
+                    </span>
+                    <span className="orders-row__meta">
+                      <span className="muted">{due.phone}</span>
+                      {due.isOverdue ? (
+                        <span className="pill pill--bad">{t("customers.overdue")}</span>
+                      ) : due.nextDueDate ? (
+                        <span className="pill pill--warn">
+                          {t("customers.promisedByDate", {
+                            date: formatDate(due.nextDueDate, locale),
+                          })}
+                        </span>
+                      ) : (
+                        <span className="pill">{t("customers.noDate")}</span>
+                      )}
+                    </span>
+                  </button>
+                ))
+              : null}
+            {!owingOnly && listLoading ? (
+              <SkeletonLines lines={6} label={t("customers.loading")} />
+            ) : null}
+            {!owingOnly && !listLoading && items.length === 0 ? (
               <p className="staff-empty">
                 {query.trim() === "" ? t("customers.none") : t("customers.noMatch", { query })}
               </p>
             ) : null}
-            {items.map((customer) => (
+            {(owingOnly ? [] : items).map((customer) => (
               <button
                 key={customer.id}
                 type="button"
@@ -191,7 +367,10 @@ export function CustomersDesk({
                 <span className="orders-row__meta">
                   <span className="muted">{customer.phone}</span>
                   {customer.outstandingMinor > 0 ? (
-                    <span className="pill pill--bad">
+                    <span
+                      className={`pill ${overdueIds.has(customer.id) ? "pill--bad" : "pill--warn"}`}
+                    >
+                      {overdueIds.has(customer.id) ? `${t("customers.overdue")} · ` : ""}
                       {t("customers.balanceDue", {
                         amount: formatMoney(
                           customer.outstandingMinor,
@@ -208,7 +387,7 @@ export function CustomersDesk({
                 </span>
               </button>
             ))}
-            {list?.pageInfo.hasMore ? (
+            {!owingOnly && list?.pageInfo.hasMore ? (
               <button className="button button--quiet orders-more" onClick={() => void loadMore()}>
                 {t("customers.loadMore")}
               </button>
@@ -241,6 +420,8 @@ export function CustomersDesk({
               customer={detail}
               orders={orders}
               payments={payments}
+              reminders={reminders}
+              storeName={identity?.businessName ?? ""}
               fallbackCurrency={currency}
               onLoadMore={() => void loadMoreOrders()}
               onOpenReceipt={setReceiptOrderId}
@@ -270,6 +451,8 @@ function CustomerDetail({
   customer,
   orders,
   payments,
+  reminders,
+  storeName,
   fallbackCurrency,
   onLoadMore,
   onOpenReceipt,
@@ -279,6 +462,8 @@ function CustomerDetail({
   customer: CustomerDetailResponse;
   orders: CustomerOrdersResponse | null;
   payments: CustomerPaymentsResponse | null;
+  reminders: CustomerRemindersResponse | null;
+  storeName: string;
   fallbackCurrency: string;
   onLoadMore: () => void;
   onOpenReceipt: (orderId: string) => void;
@@ -352,6 +537,18 @@ function CustomerDetail({
         />
       ) : null}
 
+      <CustomerReminders
+        client={client}
+        customerId={customer.id}
+        customerName={customer.name}
+        phone={customer.phone}
+        outstandingMinor={customer.outstandingMinor}
+        currency={currency}
+        storeName={storeName}
+        reminders={reminders}
+        onChanged={onRecorded}
+      />
+
       <section className="order-card">
         <h3>{t("customers.purchaseHistory")}</h3>
         {items.length === 0 ? (
@@ -373,10 +570,10 @@ function CustomerDetail({
                 {items.map((order) => (
                   <tr key={order.id}>
                     <td>
-                      <strong>#{order.orderNumber}</strong>
+                      <strong>{order.orderNumber}</strong>
                     </td>
                     <td>
-                      <span className="pill">{order.channel}</span>
+                      <ChannelPill channel={order.channel} />
                     </td>
                     <td>{statusPill(order.status, t)}</td>
                     <td className="muted">{formatDateTime(order.placedAt, locale)}</td>
@@ -413,6 +610,7 @@ function CustomerDetail({
               <thead>
                 <tr>
                   <th>{t("customers.date")}</th>
+                  <th>{t("customers.paidBy")}</th>
                   <th>{t("customers.notes")}</th>
                   <th className="end">{t("customers.amount")}</th>
                 </tr>
@@ -421,6 +619,11 @@ function CustomerDetail({
                 {paymentItems.map((payment) => (
                   <tr key={payment.id}>
                     <td className="muted">{formatDateTime(payment.paidAt, locale)}</td>
+                    <td>
+                      {payment.method
+                        ? t(`pay.method.${payment.method}`)
+                        : t("customers.notRecorded")}
+                    </td>
                     <td className="muted">{payment.notes ?? "—"}</td>
                     <td className="end">
                       <strong>{formatMoney(payment.amountMinor, payment.currency, locale)}</strong>
@@ -461,6 +664,7 @@ function RecordPaymentModal({
   const { t, locale } = useI18n();
   const [amount, setAmount] = useState(minorToMajorInput(outstandingMinor));
   const [notes, setNotes] = useState("");
+  const [method, setMethod] = useState<CustomerPaymentMethod>("cash");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -477,6 +681,7 @@ function RecordPaymentModal({
           customerId,
           idempotencyKey: crypto.randomUUID(),
           amountMinor: amountMinor as number,
+          method,
           notes: notes.trim() || null,
         });
         onRecorded();
@@ -517,6 +722,24 @@ function RecordPaymentModal({
             onChange={(event) => setAmount(event.target.value)}
           />
         </label>
+        <fieldset className="field customer-pay-method">
+          <legend>{t("customers.paidBy")}</legend>
+          <div className="customer-pay-method__options" role="radiogroup">
+            {PAYMENT_METHODS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={method === option}
+                className={`button ${method === option ? "button--complete" : "button--quiet"}`}
+                disabled={busy}
+                onClick={() => setMethod(option)}
+              >
+                {t(`pay.method.${option}`)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <label className="field">
           <span>{t("customers.notesOptional")}</span>
           <input
