@@ -8,8 +8,7 @@ durable commands and device signing; the Commerce API remains authoritative for 
 [current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
 follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
 is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/feat/pos-pin-provider/docs/platform/handover.md) is where a new collaborator
-starts. Work through SDK 0.68.0 is pushed on `feat/pos-pin-login` (open PR #16); the 0.69.0 cash drawer is
-not committed yet. Nothing is merged, released, or production-accepted.
+starts. Work through SDK 0.69.0 (cash drawer) is pushed on `feat/pos-pin-login` (open PR #16). Nothing is merged, released, or production-accepted.
 
 ## Boundaries and ownership
 
