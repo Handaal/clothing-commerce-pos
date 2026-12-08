@@ -1,4 +1,5 @@
 import type { ActivityBridge } from "../shared/activity";
+import type { CashDrawerBridge } from "../shared/cash-drawer";
 import type { OfflineBridge } from "../shared/offline";
 import type { PosAuthBridge } from "../shared/pos-auth";
 import type { PrintingBridge } from "../shared/printing";
@@ -31,6 +32,7 @@ declare global {
     readonly returns: ReturnsBridge;
     readonly sales: SalesBridge;
     readonly activity: ActivityBridge;
+    readonly cashDrawer?: CashDrawerBridge;
     readonly posAuth?: PosAuthBridge;
     readonly posSession?: PosSessionBridge;
   }

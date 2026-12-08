@@ -7,6 +7,7 @@ import type {
   ProductView,
   ProfitabilityReportResponse,
   DailySalesReportResponse,
+  CashShiftReportResponse,
   PromotionsReportResponse,
   ReportInsightsResponse,
   ReportExportQuery,
@@ -32,6 +33,7 @@ import { DateRangeFilter } from "../shell/DateRangeFilter";
 import { useI18n, type TVars } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
+import { CashDrawerReport } from "./CashDrawerReport";
 import { DailySalesReport } from "./DailySalesReport";
 import { InsightsReport } from "./InsightsReport";
 import { OfflineLocalReport } from "./OfflineLocalReport";
@@ -41,6 +43,7 @@ type T = (key: string, vars?: TVars) => string;
 type Tab =
   | "insights"
   | "daily"
+  | "drawer"
   | "summary"
   | "sales"
   | "products"
@@ -55,6 +58,7 @@ type Tab =
 const TABS: readonly { id: Tab; labelKey: string }[] = [
   { id: "insights", labelKey: "reports.tab.insights" },
   { id: "daily", labelKey: "reports.tab.daily" },
+  { id: "drawer", labelKey: "reports.tab.drawer" },
   { id: "summary", labelKey: "reports.tab.summary" },
   { id: "sales", labelKey: "reports.tab.sales" },
   { id: "products", labelKey: "reports.tab.products" },
@@ -71,6 +75,7 @@ const TABS: readonly { id: Tab; labelKey: string }[] = [
 type Payload =
   | { kind: "insights"; data: ReportInsightsResponse; payroll: PayrollReportResponse | null }
   | { kind: "daily"; data: DailySalesReportResponse }
+  | { kind: "drawer"; data: CashShiftReportResponse }
   | { kind: "summary"; data: ReportSummaryResponse }
   | { kind: "sales"; data: SalesReportResponse }
   | { kind: "products"; data: ProductsReportResponse }
@@ -201,6 +206,11 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
           return {
             kind: "daily",
             data: await client.getDailySalesReport({ startDate, endDate }),
+          };
+        case "drawer":
+          return {
+            kind: "drawer",
+            data: await client.getCashShiftReport({ startDate, endDate }),
           };
         case "summary":
           return { kind: "summary", data: await client.getReportSummary({ startDate, endDate }) };
@@ -607,6 +617,13 @@ function ReportBody({ payload, salesView }: { payload: Payload; salesView: Sales
       return <InsightsReport data={payload.data} payroll={payload.payroll} />;
     case "daily":
       return <DailySalesReport data={payload.data} />;
+    case "drawer":
+      return (
+        <CashDrawerReport
+          data={payload.data}
+          bridge={typeof window === "undefined" ? undefined : window.cashDrawer}
+        />
+      );
     case "summary":
       return <SummaryReport data={payload.data} />;
     case "sales":

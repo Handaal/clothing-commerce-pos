@@ -2,6 +2,7 @@ import { app, BrowserWindow, net, safeStorage, session, shell } from "electron";
 import path from "node:path";
 
 import { registerActivityIpc } from "./activity/ipc";
+import { registerCashDrawerIpc } from "./cash-drawer/ipc";
 import { registerOfflineIpc } from "./offline/ipc";
 import { registerPosAuthIpc } from "./local-users/ipc";
 import { registerPosSessionIpc } from "./pos-session/ipc";
@@ -93,6 +94,7 @@ if (!hasSingleInstanceLock) {
       registerReturnIpc(() => offlineRuntime!.getReturns(), rendererUrl);
       registerSalesIpc(() => offlineRuntime!.getSales(), rendererUrl);
       registerActivityIpc(() => offlineRuntime!.getActivityStore(), rendererUrl);
+      registerCashDrawerIpc(() => offlineRuntime!.getCashDrawerStore(), rendererUrl);
       registerPosAuthIpc(() => offlineRuntime!.getUserStore(), rendererUrl);
       registerViewIpc(rendererUrl);
       registerPrintingIpc(rendererUrl);

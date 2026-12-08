@@ -1,8 +1,34 @@
-# Current POS work — December 3, 2026
+# Current POS work — December 8, 2026
 
-Local baseline: SDK `0.66.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+Local baseline: SDK `0.69.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
 emergency offline cash sales. Later working-tree changes are not asserted to be merged/released.
 [README](../README.md) covers configuration and durable sale recovery.
+
+## Cash drawer count per shift (SDK 0.69)
+
+The cashier counts the cash in the till's drawer before the first sale and again to end the shift.
+`src/renderer/cash-drawer/CashDrawerGate.tsx` wraps the three selling screens in `App.tsx` (connected
+register, offline mode with a session, offline PIN unlock): with no open shift on this till the
+selling screen is replaced by "Count the cash drawer"; the other desks stay reachable. "End shift" sits
+in the selling header and is disabled while a cart, return or lock is in progress.
+
+- **One shift per till**, not per cashier: cashiers who swap mid-shift share the drawer; the opener and
+  closer are both recorded.
+- **Blind close:** the expected amount is shown only after the closing count is entered.
+- **Offline:** the count is written first to the till's SQLite (`local_cash_shift`, schema v26,
+  `src/main/cash-drawer/store.ts`, fixed IPC `cash-drawer:*`), with an id and times made on the till.
+  `src/renderer/cash-drawer/sync.ts` sends opens then closes, oldest first, every 30 s while online
+  (exact replays are accepted, a different count for the same shift is refused and kept with its reason).
+  The expected amount and difference appear once the counts reach the API, and in Reports → Cash drawer.
+  A PIN-unlocked till with no server session keeps its counts until a cashier signs in online.
+- **Expected cash** is computed by the API when read (opening + cash sales on this till − cash refunds
+  given at this till + cash paid on customer balances at this till), so offline sales that sync late
+  still count. Returns and balance payments made on this till now send `registerId` for that.
+- **Lost local database:** on start, an open shift the server holds for this till is taken back in; if the
+  till opens a new shift anyway, the server closes the old one "without a count".
+
+Reports → Cash drawer lists every shift with the counts, the expected amount, and Matches / Over / Short /
+Not counted, plus totals short and over. Needs API migration `20261208120000_pos_cash_shifts.sql`.
 
 ## Inventory and lifecycle
 

@@ -8017,3 +8017,61 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: 6px;
   align-items: flex-start;
 }
+
+/* Till cash drawer: the count before the first sale and at the end of the shift. */
+.pill--quiet {
+  background: var(--surface-2, #eef);
+  color: var(--text-dim, #6b7280);
+}
+.cash-drawer-open {
+  max-width: 26rem;
+  margin: 3rem auto;
+  padding: 1.5rem;
+  display: grid;
+  gap: 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.cash-drawer-open h2 {
+  margin: 0;
+}
+.cash-drawer-close {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 28rem;
+}
+.cash-drawer-close__actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.cash-drawer-summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+.cash-drawer-summary dt {
+  color: var(--muted);
+}
+.cash-drawer-summary dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.cash-drawer-report {
+  display: grid;
+  gap: 0.9rem;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.cash-drawer-table td {
+  font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+.cash-drawer-table small {
+  display: block;
+}

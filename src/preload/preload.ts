@@ -2,6 +2,13 @@ import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import type { ActivityBridge, ActivityEventInput, ActivityListQuery } from "../shared/activity";
 import type {
+  AdoptCashShiftInput,
+  CashDrawerBridge,
+  CashDrawerSyncPhase,
+  CloseCashShiftInput,
+  OpenCashShiftInput,
+} from "../shared/cash-drawer";
+import type {
   OfflineAttendanceEventInput,
   OfflineBridge,
   OfflineBootstrapInput,
@@ -212,6 +219,34 @@ const activityBridge: ActivityBridge = Object.freeze({
   list: (query: ActivityListQuery) => ipcRenderer.invoke(ACTIVITY_IPC_CHANNELS.list, query),
 });
 contextBridge.exposeInMainWorld("activity", activityBridge);
+
+// Till cash drawer shifts (opening and closing counts). Inlined channel names keep the sandboxed preload
+// self-contained; only erased types cross from shared/cash-drawer.
+const CASH_DRAWER_IPC_CHANNELS = Object.freeze({
+  current: "cash-drawer:current",
+  open: "cash-drawer:open",
+  close: "cash-drawer:close",
+  adopt: "cash-drawer:adopt",
+  pending: "cash-drawer:pending",
+  recent: "cash-drawer:recent",
+  markSynced: "cash-drawer:mark-synced",
+  recordSyncError: "cash-drawer:record-sync-error",
+});
+
+const cashDrawerBridge: CashDrawerBridge = Object.freeze({
+  current: (registerId: string) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.current, registerId),
+  open: (input: OpenCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.open, input),
+  close: (input: CloseCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.close, input),
+  adopt: (input: AdoptCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.adopt, input),
+  pending: () => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.pending),
+  recent: (registerId: string, limit: number) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recent, registerId, limit),
+  markSynced: (id: string, phase: CashDrawerSyncPhase, serverJson: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.markSynced, id, phase, serverJson),
+  recordSyncError: (id: string, message: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recordSyncError, id, message),
+});
+contextBridge.exposeInMainWorld("cashDrawer", cashDrawerBridge);
 
 // Display-only POS roster cache (ADR-043): no login/PIN/verify channel exists. Inlined channel names keep the
 // sandboxed preload self-contained; only erased types cross from shared/pos-auth.

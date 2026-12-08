@@ -4,11 +4,12 @@ Secure Electron cashier application with POS-native username/PIN login, connecte
 bounded emergency offline cash sales/synchronization. Main owns protected sessions, SQLite,
 durable commands and device signing; the Commerce API remains authoritative for business data.
 
-**Current local baseline: 2026-12-07, SDK 0.68.0.** Read
+**Current local baseline: 2026-12-08, SDK 0.69.0.** Read
 [current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
 follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
-is the cross-repository snapshot. The recent working-tree changes are not asserted to be
-merged, released, or production-accepted.
+is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/feat/pos-pin-provider/docs/platform/handover.md) is where a new collaborator
+starts. Work through SDK 0.68.0 is pushed on `feat/pos-pin-login` (open PR #16); the 0.69.0 cash drawer is
+not committed yet. Nothing is merged, released, or production-accepted.
 
 ## Boundaries and ownership
 
@@ -25,20 +26,22 @@ server-authoritative promotions (Phase 2P); the server evaluates automatic promo
 optional entered code and applies the greatest eligible saving. Connected selling also supports
 recorded cash/card/Instapay/wallet tenders and splits, installments, and a cashier discount after
 the promotion. These are manual payment records, not a payment-provider integration. Manual
-discounts are connected-only. Fiscal hardware integration, loyalty, cash-drawer control, a tax
+discounts are connected-only. Fiscal hardware integration, loyalty, opening a cash drawer from the till, a tax
 engine and offline returns remain outside the current scope. Automatic promotions/cashier discounts
 require connectivity; optional cached-policy voucher support is a separate explicit server opt-in.
 
 ## Technology and contract
 
 Electron, React, TypeScript, Vite, Vitest, ESLint, Prettier, electron-builder, and pnpm.
-The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.68.0**:
+The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.69.0**:
 
-- Artifact: `vendor/shifted-clothing-commerce-sdk-0.68.0.tgz`.
-- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.68.0.tgz`.
-- SHA-256: `a0161523d25905f76d4023c179ed2e527c51387be3f98aa0ef5f10970ce171b3`.
+- Artifact: `vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
+- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
+- SHA-256: `235f55de476f3e1ff5a96ea5e0916ebeefb064942d2d89ddcc4575d59e739121`.
 
-`tests/boundaries.test.ts` enforces the pin/hash. `0.68.0` supplies the storefront-control audit fixes
+`tests/boundaries.test.ts` enforces the pin/hash. `0.69.0` supplies the till cash drawer shifts (count
+at the start and end of a shift, expected vs counted in Reports; see
+[current client work](docs/current-client-work.md#cash-drawer-count-per-shift-sdk-069)); `0.68.0` the storefront-control audit fixes
 (website-brand flag, product `storefrontStatus`, home-page version check, sign-up removal, sales never
 making items free; see the API `docs/platform/recent-work.md`); `0.67.0` the product lifecycle report; `0.66.0` order confirmation and the
 receipt design; `0.65.0` the one-time setup and own accounts (ADR-045); `0.61.0` added the business low-stock threshold;

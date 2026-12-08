@@ -40,9 +40,12 @@ export function CustomersDesk({
   client,
   currency,
   identity = null,
+  registerId = null,
 }: {
   client: TenantCommerceClient;
   currency: string;
+  // This till, so cash paid on a balance here counts in its cash drawer.
+  registerId?: string | null;
   // Business/branch identity for reprinted receipts; null when POS context has not resolved yet.
   identity?: ReceiptIdentity | null;
 }) {
@@ -423,6 +426,7 @@ export function CustomersDesk({
               reminders={reminders}
               storeName={identity?.businessName ?? ""}
               fallbackCurrency={currency}
+              registerId={registerId}
               onLoadMore={() => void loadMoreOrders()}
               onOpenReceipt={setReceiptOrderId}
               onRecorded={() => {
@@ -454,6 +458,7 @@ function CustomerDetail({
   reminders,
   storeName,
   fallbackCurrency,
+  registerId,
   onLoadMore,
   onOpenReceipt,
   onRecorded,
@@ -465,6 +470,7 @@ function CustomerDetail({
   reminders: CustomerRemindersResponse | null;
   storeName: string;
   fallbackCurrency: string;
+  registerId: string | null;
   onLoadMore: () => void;
   onOpenReceipt: (orderId: string) => void;
   onRecorded: () => void;
@@ -529,6 +535,7 @@ function CustomerDetail({
           customerName={customer.name}
           outstandingMinor={customer.outstandingMinor}
           currency={currency}
+          registerId={registerId}
           onClose={() => setPayOpen(false)}
           onRecorded={() => {
             setPayOpen(false);
@@ -650,6 +657,7 @@ function RecordPaymentModal({
   customerName,
   outstandingMinor,
   currency,
+  registerId,
   onClose,
   onRecorded,
 }: {
@@ -658,6 +666,7 @@ function RecordPaymentModal({
   customerName: string;
   outstandingMinor: number;
   currency: string;
+  registerId: string | null;
   onClose: () => void;
   onRecorded: () => void;
 }) {
@@ -683,6 +692,7 @@ function RecordPaymentModal({
           amountMinor: amountMinor as number,
           method,
           notes: notes.trim() || null,
+          ...(registerId ? { registerId } : {}),
         });
         onRecorded();
       } catch (err) {

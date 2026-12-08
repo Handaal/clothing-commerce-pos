@@ -39,6 +39,7 @@ import { OfflineCashier, syncLabel, waitingSyncCount } from "./offline/cashier";
 import { OfflineRunwayNote } from "./offline/OfflineRunwayNote";
 import { needsCommissioning } from "./offline/commissioning";
 import { shouldAutoRefreshOffline } from "./offline/runway";
+import { CashDrawerGate } from "./cash-drawer/CashDrawerGate";
 import { AttendanceClock } from "./pos/AttendanceClock";
 import { TeamClock } from "./pos/TeamClock";
 import { resolveRegisters, type PosRegister } from "./pos/context";
@@ -75,6 +76,7 @@ import { DESK_OFFLINE_PROFILES } from "./offline/desk-capabilities";
 import { ReviewDesk } from "./review/ReviewDesk";
 
 import { ReturnDesk } from "./returns/ReturnDesk";
+import type { CashDrawerBridge } from "../shared/cash-drawer";
 import type { ReturnsBridge } from "../shared/returns";
 import { OfflineStaffPinSignIn } from "./auth/OfflineStaffPinSignIn";
 import { LocalLogin } from "./auth/LocalLogin";
@@ -124,6 +126,7 @@ interface PosApplicationProps {
   clientFactory?: CommerceClientFactory;
   offlineBridge?: OfflineBridge;
   returnsBridge?: ReturnsBridge;
+  cashDrawerBridge?: CashDrawerBridge;
   salesGateway?: SalesGateway;
   posAuthBridge?: PosAuthBridge;
   // POS-native (pos_pin) floor session. When present, the first screen is the username + PIN floor login
@@ -297,6 +300,7 @@ export function PosApplication({
   clientFactory = createConfiguredCommerceClient,
   offlineBridge = typeof window === "undefined" ? undefined : window.offline,
   returnsBridge = typeof window === "undefined" ? undefined : window.returns,
+  cashDrawerBridge = typeof window === "undefined" ? undefined : window.cashDrawer,
   salesGateway,
   posAuthBridge = typeof window === "undefined" ? undefined : window.posAuth,
   posSessionBridge,
@@ -1293,22 +1297,43 @@ export function PosApplication({
         setOfflineOperator(null);
         setAuthMode("connected");
       };
+      // The cash drawer is counted before the first sale even with no connection; the counts wait on
+      // this till and are sent once a cashier signs in online.
       return (
-        <OfflineCashier
-          bridge={offlineBridge}
-          readiness={offlineReadiness}
-          catalog={offlineCatalog}
-          inventory={projectedInventory}
-          syncStatus={syncStatus}
-          onRefresh={refreshOfflineState}
-          onUseConnected={leaveOffline}
-          onSignOut={async () => leaveOffline()}
-          identity={identity ?? cachedReceiptIdentity()}
-          cashierName={offlineOperator.displayName}
-          registerName={register?.registerName}
-          branchName={register?.branchName}
-          renderShell={offlineShell(offlineOperator.displayName, leaveOffline)}
-        />
+        <CashDrawerGate
+          bridge={cashDrawerBridge}
+          registerId={offlineReadiness.registerId}
+          currency={offlineReadiness.currency}
+          operator={{
+            membershipId: offlineOperator.membershipId,
+            name: offlineOperator.displayName,
+          }}
+          client={null}
+          online={false}
+        >
+          {(drawer) =>
+            drawer.openScreen ? (
+              offlineShell(offlineOperator.displayName, leaveOffline)(null, null, drawer.openScreen)
+            ) : (
+              <OfflineCashier
+                bridge={offlineBridge}
+                readiness={offlineReadiness}
+                catalog={offlineCatalog}
+                inventory={projectedInventory}
+                syncStatus={syncStatus}
+                onRefresh={refreshOfflineState}
+                onUseConnected={leaveOffline}
+                onSignOut={async () => leaveOffline()}
+                identity={identity ?? cachedReceiptIdentity()}
+                cashierName={offlineOperator.displayName}
+                registerName={register?.registerName}
+                branchName={register?.branchName}
+                renderShell={offlineShell(offlineOperator.displayName, leaveOffline)}
+                extraActions={drawer.endShiftButton}
+              />
+            )
+          }
+        </CashDrawerGate>
       );
     }
     if (authMode === "offline" && offlineBridge && offlineReadiness.ready) {
@@ -1353,49 +1378,68 @@ export function PosApplication({
   }
 
   if (sellingMode === "offline" && offlineReadiness.ready && offlineBridge) {
+    const offlineName = operator?.name ?? auth.displayName ?? t("pos.operator");
     return (
-      <OfflineCashier
-        bridge={offlineBridge}
-        readiness={offlineReadiness}
-        catalog={offlineCatalog}
-        inventory={projectedInventory}
-        syncStatus={syncStatus}
-        onRefresh={refreshOfflineState}
-        onUseConnected={() => setSellingMode("connected")}
-        onSignOut={signOut}
-        identity={identity ?? cachedReceiptIdentity()}
-        cashierName={operator?.name ?? auth.displayName ?? null}
-        registerName={register?.registerName}
-        branchName={register?.branchName}
-        renderShell={offlineShell(
-          operator?.name ?? auth.displayName ?? t("pos.operator"),
-          () => void signOut(),
-        )}
-        extraActions={
-          tenantClient && register ? (
-            <>
-              <AttendanceClock
-                client={tenantClient}
-                branchId={register.branchId}
-                offline={typeof window === "undefined" ? undefined : window.offline}
-                networkOnline={syncStatus.networkOnline}
-                offlineReady={offlineReadiness.ready}
-              />
-              {capabilities.staff && tenantId ? (
-                <TeamClock
-                  client={tenantClient}
-                  tenantId={tenantId}
-                  disabled={false}
-                  branchId={register.branchId}
-                  offline={typeof window === "undefined" ? undefined : window.offline}
-                  networkOnline={syncStatus.networkOnline}
-                  offlineReady={offlineReadiness.ready}
-                />
-              ) : null}
-            </>
-          ) : null
+      <CashDrawerGate
+        bridge={cashDrawerBridge}
+        registerId={offlineReadiness.registerId}
+        currency={offlineReadiness.currency}
+        operator={{ membershipId: operator?.id ?? null, name: offlineName }}
+        client={tenantClient}
+        online={syncStatus.networkOnline}
+      >
+        {(drawer) =>
+          drawer.openScreen ? (
+            offlineShell(offlineName, () => void signOut())(null, null, drawer.openScreen)
+          ) : (
+            <OfflineCashier
+              bridge={offlineBridge}
+              readiness={offlineReadiness}
+              catalog={offlineCatalog}
+              inventory={projectedInventory}
+              syncStatus={syncStatus}
+              onRefresh={refreshOfflineState}
+              onUseConnected={() => setSellingMode("connected")}
+              onSignOut={signOut}
+              identity={identity ?? cachedReceiptIdentity()}
+              cashierName={operator?.name ?? auth.displayName ?? null}
+              registerName={register?.registerName}
+              branchName={register?.branchName}
+              renderShell={offlineShell(
+                operator?.name ?? auth.displayName ?? t("pos.operator"),
+                () => void signOut(),
+              )}
+              extraActions={
+                tenantClient && register ? (
+                  <>
+                    <AttendanceClock
+                      client={tenantClient}
+                      branchId={register.branchId}
+                      offline={typeof window === "undefined" ? undefined : window.offline}
+                      networkOnline={syncStatus.networkOnline}
+                      offlineReady={offlineReadiness.ready}
+                    />
+                    {capabilities.staff && tenantId ? (
+                      <TeamClock
+                        client={tenantClient}
+                        tenantId={tenantId}
+                        disabled={false}
+                        branchId={register.branchId}
+                        offline={typeof window === "undefined" ? undefined : window.offline}
+                        networkOnline={syncStatus.networkOnline}
+                        offlineReady={offlineReadiness.ready}
+                      />
+                    ) : null}
+                    {drawer.endShiftButton}
+                  </>
+                ) : (
+                  drawer.endShiftButton
+                )
+              }
+            />
+          )
         }
-      />
+      </CashDrawerGate>
     );
   }
 
@@ -2166,91 +2210,121 @@ export function PosApplication({
   ) : null;
   // ADR-042 §9: generic offline requests (inventory, suppliers, staff, settings) are out of scope and no
   // longer offered on any desk.
+  // The selling screen waits for the drawer count; the other desks stay reachable.
   return (
-    <AppShell
-      sections={visibleSections}
-      active={section}
-      onNavigate={handleNavigate}
-      userName={operator?.name ?? auth.displayName ?? t("pos.operator")}
-      onSignOut={() => void signOut()}
-      signOutDisabled={locked || returnLocked}
-      headerStart={section === "pos" ? posHeaderStart : undefined}
-      headerActions={section === "pos" ? posHeaderActions : undefined}
-      badges={onlineToFulfil ? { website: onlineToFulfil } : undefined}
-      printBrand={register?.branch.displayName ?? register?.branchName}
+    <CashDrawerGate
+      bridge={cashDrawerBridge}
+      registerId={register.registerId}
+      currency={register.sellingCurrency}
+      operator={{
+        membershipId: operator?.id ?? auth.userId ?? null,
+        name: operator?.name ?? auth.displayName ?? t("pos.operator"),
+      }}
+      client={tenantClient}
+      online={syncStatus.networkOnline}
+      disabled={locked || returnLocked || cart.length > 0}
     >
-      {deskBanner ? <div className="desk-preamble">{deskBanner}</div> : null}
-      {section === "pos" ? (
-        posContent
-      ) : section === "orders" ? (
-        <OrdersDesk client={tenantClient} identity={identity} />
-      ) : section === "inventory" ? (
-        <InventoryDesk client={tenantClient} canEditThreshold={capabilities.settings} />
-      ) : section === "customers" ? (
-        <CustomersDesk
-          client={tenantClient}
-          currency={register.sellingCurrency}
-          identity={identity}
-        />
-      ) : section === "vouchers" ? (
-        <VouchersDesk client={tenantClient} currency={register.sellingCurrency} />
-      ) : section === "website" ? (
-        // Online-only: the desk reads/writes the server-authoritative storefront, so it is not offered offline.
-        syncStatus.networkOnline ? (
-          <WebsiteDesk
-            client={tenantClient}
-            onOpenVouchers={capabilities.vouchers ? () => handleNavigate("vouchers") : undefined}
-          />
-        ) : (
-          <main className="staff-shell">
-            <div className="notice" role="status" data-testid="website-offline-disabled">
-              {t("desk.websiteOffline")}
-            </div>
-          </main>
-        )
-      ) : section === "staff" ? (
-        <StaffWorkspace
-          client={tenantClient}
-          currency={register.sellingCurrency}
-          branchId={register.branchId}
-          rosterBridge={posAuthBridge}
-          operator={operator}
-        />
-      ) : section === "suppliers" ? (
-        // ADR-042 §2: the Suppliers section is disabled offline (no reads or writes are attempted).
-        syncStatus.networkOnline ? (
-          <SuppliersDesk client={tenantClient} />
-        ) : (
-          <main className="staff-shell">
-            <div className="notice" role="status" data-testid="suppliers-offline-disabled">
-              {t("desk.suppliersOffline")}
-            </div>
-          </main>
-        )
-      ) : section === "reports" ? (
-        <ReportsDesk client={tenantClient} />
-      ) : section === "activity" ? (
-        <ActivityDesk />
-      ) : section === "review" ? (
-        <ReviewDesk
-          client={tenantClient}
-          registerId={registerId}
-          syncStatus={syncStatus}
-          bridge={offlineBridge}
-        />
-      ) : section === "settings" ? (
-        <SettingsDesk
-          client={tenantClient}
-          currency={register.sellingCurrency}
-          posAuthBridge={posAuthBridge}
-          operator={operator}
-          identity={identity}
-          onBusinessSaved={refreshContext}
-        />
-      ) : (
-        <PlaceholderSection section={activeSection} />
+      {(drawer) => (
+        <AppShell
+          sections={visibleSections}
+          active={section}
+          onNavigate={handleNavigate}
+          userName={operator?.name ?? auth.displayName ?? t("pos.operator")}
+          onSignOut={() => void signOut()}
+          signOutDisabled={locked || returnLocked}
+          headerStart={section === "pos" ? posHeaderStart : undefined}
+          headerActions={
+            section === "pos" ? (
+              drawer.endShiftButton ? (
+                <>
+                  {posHeaderActions}
+                  {drawer.endShiftButton}
+                </>
+              ) : (
+                posHeaderActions
+              )
+            ) : undefined
+          }
+          badges={onlineToFulfil ? { website: onlineToFulfil } : undefined}
+          printBrand={register?.branch.displayName ?? register?.branchName}
+        >
+          {deskBanner ? <div className="desk-preamble">{deskBanner}</div> : null}
+          {section === "pos" ? (
+            (drawer.openScreen ?? posContent)
+          ) : section === "orders" ? (
+            <OrdersDesk client={tenantClient} identity={identity} />
+          ) : section === "inventory" ? (
+            <InventoryDesk client={tenantClient} canEditThreshold={capabilities.settings} />
+          ) : section === "customers" ? (
+            <CustomersDesk
+              client={tenantClient}
+              currency={register.sellingCurrency}
+              identity={identity}
+              registerId={register.registerId}
+            />
+          ) : section === "vouchers" ? (
+            <VouchersDesk client={tenantClient} currency={register.sellingCurrency} />
+          ) : section === "website" ? (
+            // Online-only: the desk reads/writes the server-authoritative storefront, so it is not offered offline.
+            syncStatus.networkOnline ? (
+              <WebsiteDesk
+                client={tenantClient}
+                onOpenVouchers={
+                  capabilities.vouchers ? () => handleNavigate("vouchers") : undefined
+                }
+              />
+            ) : (
+              <main className="staff-shell">
+                <div className="notice" role="status" data-testid="website-offline-disabled">
+                  {t("desk.websiteOffline")}
+                </div>
+              </main>
+            )
+          ) : section === "staff" ? (
+            <StaffWorkspace
+              client={tenantClient}
+              currency={register.sellingCurrency}
+              branchId={register.branchId}
+              rosterBridge={posAuthBridge}
+              operator={operator}
+            />
+          ) : section === "suppliers" ? (
+            // ADR-042 §2: the Suppliers section is disabled offline (no reads or writes are attempted).
+            syncStatus.networkOnline ? (
+              <SuppliersDesk client={tenantClient} />
+            ) : (
+              <main className="staff-shell">
+                <div className="notice" role="status" data-testid="suppliers-offline-disabled">
+                  {t("desk.suppliersOffline")}
+                </div>
+              </main>
+            )
+          ) : section === "reports" ? (
+            <ReportsDesk client={tenantClient} />
+          ) : section === "activity" ? (
+            <ActivityDesk />
+          ) : section === "review" ? (
+            <ReviewDesk
+              client={tenantClient}
+              registerId={registerId}
+              syncStatus={syncStatus}
+              bridge={offlineBridge}
+            />
+          ) : section === "settings" ? (
+            <SettingsDesk
+              client={tenantClient}
+              currency={register.sellingCurrency}
+              posAuthBridge={posAuthBridge}
+              operator={operator}
+              identity={identity}
+              onBusinessSaved={refreshContext}
+            />
+          ) : (
+            <PlaceholderSection section={activeSection} />
+          )}
+        </AppShell>
       )}
-    </AppShell>
+    </CashDrawerGate>
   );
 }
 

@@ -408,6 +408,7 @@ export function ReturnDesk({
               inventoryLocationId: restock ? register.defaultInventoryLocationId : null,
               refundMode: "pending",
               settlementReference: null,
+              registerId: register.registerId,
             })
           : await bridge.settle(await session(), result!.id, reference.trim());
       await displayReply(response);

@@ -6,7 +6,7 @@ export interface LocalMigration {
   readonly sql: string;
 }
 
-export const LOCAL_SCHEMA_VERSION = 25;
+export const LOCAL_SCHEMA_VERSION = 26;
 
 export const localMigrations: ReadonlyArray<LocalMigration> = [
   {
@@ -1203,6 +1203,40 @@ export const localMigrations: ReadonlyArray<LocalMigration> = [
       -- unlock, else the signed-in online operator); NULL for sales accepted before this version. Mirrors the
       -- signed command's unlockedByMembershipId; the server verifies and attributes it at ingestion.
       ALTER TABLE local_sale ADD COLUMN unlocked_by_membership_id TEXT;
+    `,
+  },
+  {
+    version: 26,
+    name: "local_cash_shift",
+    sql: `
+      -- Till cash drawer shifts (SDK 0.69): the counted cash when a shift starts and ends. Saved here first so it
+      -- works offline, then sent to the API (open, then close) with this row's id and times. Operational state
+      -- only: the server works out expected cash and the difference. One open shift per till.
+      CREATE TABLE local_cash_shift (
+        id TEXT PRIMARY KEY,
+        register_id TEXT NOT NULL CHECK (length(register_id) BETWEEN 1 AND 64),
+        currency TEXT NOT NULL CHECK (length(currency) = 3),
+        opened_at TEXT NOT NULL,
+        opened_by_membership_id TEXT,
+        opened_by_name TEXT NOT NULL,
+        opening_cash_minor INTEGER NOT NULL CHECK (opening_cash_minor >= 0),
+        opening_note TEXT,
+        closed_at TEXT,
+        closed_by_membership_id TEXT,
+        closed_by_name TEXT,
+        counted_cash_minor INTEGER CHECK (counted_cash_minor IS NULL OR counted_cash_minor >= 0),
+        closing_note TEXT,
+        open_synced_at TEXT,
+        close_synced_at TEXT,
+        last_sync_error TEXT,
+        server_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((closed_at IS NULL) = (counted_cash_minor IS NULL)),
+        CHECK (close_synced_at IS NULL OR closed_at IS NOT NULL)
+      );
+      CREATE UNIQUE INDEX local_cash_shift_one_open ON local_cash_shift(register_id) WHERE closed_at IS NULL;
+      CREATE INDEX local_cash_shift_by_time ON local_cash_shift(register_id, opened_at DESC);
     `,
   },
 ];
