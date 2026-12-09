@@ -1,6 +1,8 @@
 import type { ActivityBridge } from "../shared/activity";
+import type { CashDrawerBridge } from "../shared/cash-drawer";
 import type { OfflineBridge } from "../shared/offline";
 import type { PosAuthBridge } from "../shared/pos-auth";
+import type { PrintingBridge } from "../shared/printing";
 import type { PosSessionBridge } from "../shared/pos-session";
 import type { ReturnsBridge } from "../shared/returns";
 import type { SalesBridge } from "../shared/sales";
@@ -8,6 +10,7 @@ import type { SalesBridge } from "../shared/sales";
 declare global {
   interface ImportMetaEnv {
     readonly COMMERCE_API_URL?: string;
+    readonly COMMERCE_MEDIA_BASE_URL?: string;
   }
 
   interface Window {
@@ -18,11 +21,18 @@ declare global {
     readonly view?: {
       readonly setZoom: (factor: number) => void;
       readonly setNativeTheme?: (theme: "light" | "dark") => Promise<void>;
+      readonly saveExport?: (request: {
+        fileName: string;
+        kind: "pdf" | "xlsx";
+        bytes: Uint8Array;
+      }) => Promise<{ saved: boolean; filePath?: string }>;
     };
+    readonly printing?: PrintingBridge;
     readonly offline: OfflineBridge;
     readonly returns: ReturnsBridge;
     readonly sales: SalesBridge;
     readonly activity: ActivityBridge;
+    readonly cashDrawer?: CashDrawerBridge;
     readonly posAuth?: PosAuthBridge;
     readonly posSession?: PosSessionBridge;
   }

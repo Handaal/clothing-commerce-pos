@@ -8,6 +8,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { CatalogImagePicker } from "./CatalogImagePicker";
@@ -124,7 +125,7 @@ function CollectionsSection({ client }: { client: CatalogClient }) {
           className="website-site-item"
           data-testid={`website-collection-${item.id}`}
         >
-          <div className="button-row">
+          <div className="website-item-head">
             <strong>{item.name}</strong>
             <span className="pill">{t(`website.catalog.status.${item.status}`)}</span>
             <span className="muted">/{item.slug}</span>
@@ -323,7 +324,7 @@ function CategoriesSection({ client }: { client: CatalogClient }) {
           className="website-site-item"
           data-testid={`website-category-${item.slug}`}
         >
-          <div className="button-row">
+          <div className="website-item-head">
             <strong>
               {item.parentId ? `${byId.get(item.parentId)?.name ?? "…"} › ` : ""}
               {item.name}
@@ -572,14 +573,15 @@ function SizeGuideEditor({
         </label>
         <label className="field">
           {t("website.guide.unit")}
-          <select
+          <Select
+            ariaLabel={t("website.guide.unit")}
             value={draft.unit}
-            data-testid="website-guide-unit"
-            onChange={(e) => setDraft({ ...draft, unit: e.target.value as "cm" | "in" })}
-          >
-            <option value="cm">cm</option>
-            <option value="in">in</option>
-          </select>
+            onChange={(unit) => setDraft({ ...draft, unit })}
+            options={[
+              { value: "cm", label: "cm" },
+              { value: "in", label: "in" },
+            ]}
+          />
         </label>
         <label className="field settings-grid__wide">
           {t("website.guide.columns")}
@@ -591,7 +593,7 @@ function SizeGuideEditor({
         </label>
       </div>
       {draft.rows.map((row, index) => (
-        <div className="button-row" key={index}>
+        <div className="website-guide-row" key={index}>
           <input
             aria-label={t("website.guide.size")}
             placeholder={t("website.guide.size")}
@@ -706,7 +708,7 @@ function BrandsSection({ client }: { client: CatalogClient }) {
         count={items.length}
         intro={t("website.catalog.brandsIntro")}
       />
-      <div className="button-row">
+      <div className="website-add-row">
         <input
           aria-label={t("website.catalog.newBrand")}
           placeholder={t("website.catalog.newBrand")}
@@ -737,7 +739,11 @@ function BrandsSection({ client }: { client: CatalogClient }) {
       {items.map((vendor) => {
         const draft = drafts[vendor.id] ?? vendor.name;
         return (
-          <div key={vendor.id} className="button-row" data-testid={`website-brand-${vendor.slug}`}>
+          <div
+            key={vendor.id}
+            className="website-brand-row"
+            data-testid={`website-brand-${vendor.slug}`}
+          >
             <input
               aria-label={t("website.catalog.name")}
               value={draft}
@@ -751,44 +757,46 @@ function BrandsSection({ client }: { client: CatalogClient }) {
             <span className={`pill${vendor.status === "active" ? " pill--good" : ""}`}>
               {t(`website.catalog.status.${vendor.status}`)}
             </span>
-            {draft.trim() && draft.trim() !== vendor.name ? (
+            <span className="website-item-actions">
+              {draft.trim() && draft.trim() !== vendor.name ? (
+                <button
+                  type="button"
+                  className="button button--quiet"
+                  disabled={busy}
+                  data-testid={`website-brand-save-${vendor.slug}`}
+                  onClick={() =>
+                    void act(() =>
+                      client.updateVendor({
+                        vendorId: vendor.id,
+                        name: draft.trim(),
+                        slug: vendor.slug,
+                        position: vendor.position,
+                        idempotencyKey: newKey(),
+                      }),
+                    )
+                  }
+                >
+                  {t("website.saveChanges")}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="button button--quiet"
                 disabled={busy}
-                data-testid={`website-brand-save-${vendor.slug}`}
+                data-testid={`website-brand-status-${vendor.slug}`}
                 onClick={() =>
                   void act(() =>
-                    client.updateVendor({
+                    client.setVendorStatus({
                       vendorId: vendor.id,
-                      name: draft.trim(),
-                      slug: vendor.slug,
-                      position: vendor.position,
+                      status: vendor.status === "active" ? "archived" : "active",
                       idempotencyKey: newKey(),
                     }),
                   )
                 }
               >
-                {t("website.saveChanges")}
+                {vendor.status === "active" ? t("website.catalog.hide") : t("website.catalog.show")}
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="button button--quiet"
-              disabled={busy}
-              data-testid={`website-brand-status-${vendor.slug}`}
-              onClick={() =>
-                void act(() =>
-                  client.setVendorStatus({
-                    vendorId: vendor.id,
-                    status: vendor.status === "active" ? "archived" : "active",
-                    idempotencyKey: newKey(),
-                  }),
-                )
-              }
-            >
-              {vendor.status === "active" ? t("website.catalog.hide") : t("website.catalog.show")}
-            </button>
+            </span>
           </div>
         );
       })}

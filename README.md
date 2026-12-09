@@ -1,9 +1,14 @@
 # Clothing Commerce POS
 
-Secure Electron cashier application with Connected POS Sale V1 and the complete Phase 2I offline
-cashier and synchronization slice. A signed-in POS operator (POS-native PIN account, ADR-043) can select an authorized tenant
-and register, sell through the connected Commerce API, receive offline authority automatically from the server,
-authority, accept durable local cash sales without the API, and synchronize those sales later.
+Secure Electron cashier application with POS-native username/PIN login, connected selling and
+bounded emergency offline cash sales/synchronization. Main owns protected sessions, SQLite,
+durable commands and device signing; the Commerce API remains authoritative for business data.
+
+**Current local baseline: 2026-12-08, SDK 0.69.0.** Read
+[current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
+follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
+is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/feat/pos-pin-provider/docs/platform/handover.md) is where a new collaborator
+starts. Work through SDK 0.69.0 (cash drawer) is pushed on `feat/pos-pin-login` (open PR #16). Nothing is merged, released, or production-accepted.
 
 ## Boundaries and ownership
 
@@ -17,22 +22,47 @@ cache, offline eligibility, projected advisory stock, immutable local cash-sale 
 and synchronization. The sandboxed renderer can invoke only fixed typed operations and never receives
 keys, tokens, database access, arbitrary IPC, or an unrestricted SDK. **Connected** sales support
 server-authoritative promotions (Phase 2P); the server evaluates automatic promotions plus one
-optional entered code and applies the greatest eligible saving. Hardware integration, card or split
-manual cashier discounts, loyalty, cash-drawer control,
-a tax engine, and any offline promotions remain absent.
+optional entered code and applies the greatest eligible saving. Connected selling also supports
+recorded cash/card/Instapay/wallet tenders and splits, installments, and a cashier discount after
+the promotion. These are manual payment records, not a payment-provider integration. Manual
+discounts are connected-only. Fiscal hardware integration, loyalty, opening a cash drawer from the till, a tax
+engine and offline returns remain outside the current scope. Automatic promotions/cashier discounts
+require connectivity; optional cached-policy voucher support is a separate explicit server opt-in.
 
 ## Technology and contract
 
 Electron, React, TypeScript, Vite, Vitest, ESLint, Prettier, electron-builder, and pnpm.
-The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.30.0**:
+The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.69.0**:
 
-- artifact: `vendor/shifted-clothing-commerce-sdk-0.30.0.tgz`
-- SHA-256: `dd214dbb94c7c9eaa402c7c99fcaaa4245c65ac94daa4977e64325718276210e`
-- dependency: `file:vendor/shifted-clothing-commerce-sdk-0.30.0.tgz`
+- Artifact: `vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
+- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
+- SHA-256: `235f55de476f3e1ff5a96ea5e0916ebeefb064942d2d89ddcc4575d59e739121`.
 
-The pinned artifact and SHA are enforced by `tests/boundaries.test.ts`. This local 0.30.0 pack adds
-staff without login, monthly payroll settlement, register stock availability, and automatic offline
-team attendance application. Replace it with the canonical release artifact at release.
+`tests/boundaries.test.ts` enforces the pin/hash. `0.69.0` supplies the till cash drawer shifts (count
+at the start and end of a shift, expected vs counted in Reports; see
+[current client work](docs/current-client-work.md#cash-drawer-count-per-shift-sdk-069)); `0.68.0` the storefront-control audit fixes
+(website-brand flag, product `storefrontStatus`, home-page version check, sign-up removal, sales never
+making items free; see the API `docs/platform/recent-work.md`); `0.67.0` the product lifecycle report; `0.66.0` order confirmation and the
+receipt design; `0.65.0` the one-time setup and own accounts (ADR-045); `0.61.0` added the business low-stock threshold;
+recent prior additions supply customer reminders, reports, cashier discounts and hero controls.
+Product reactivation reuses `setProductStatus` and requires the December 2 API migration.
+
+## First-business setup (ADR-045)
+
+An installation has one business, created once, here or in Admin Mobile. `src/renderer/setup` decides from
+the public `getInstallationSetup()` phase what the till shows:
+
+- **new**: Create your business. The one-time setup code, business details, then the owner's name,
+  username, PIN and Admin app password. The owner is signed in to this till and shown the recovery code once.
+- **in progress**: the normal sign-in says the business exists. Once the owner signs in, the five stages
+  (Business, Shop, Tills, Team, Review) continue in a vertical list that shows each saved value. A save
+  refused because the other app saved first reloads the latest version. Staff who can't run setup are told
+  the owner must finish it.
+- **completed** (remembered on the till, so it opens straight away): normal selling. Choose the till next.
+
+A till that cannot reach the server never offers setup and asks again every 15 seconds. The region is fixed
+at Egypt · EGP · Cairo time. New accounts get the smallest server role that can sell, with `staff.manage`
+only for managers (`src/renderer/staff/posRole.ts`).
 
 ## Register and workforce workflow
 
@@ -44,9 +74,20 @@ own stock, and known zero-stock choices are disabled. Search accepts exact barco
 Held carts are kept per register in renderer local storage. A cashier can hold the current cart, serve
 another customer, then resume it; prices and stock are checked again before the resumed sale. The
 inventory desk shows up to 20 loaded rows per page and prints Code 128 barcode labels. The API assigns
-new variant barcodes from a tenant-wide sequence starting at 1000.
+new variant barcodes from a tenant-wide sequence starting at 1000. Stock levels follow the business's
+low-stock level (`lowStockThreshold`, SDK `0.61.0`, returned with every inventory page; default 5): rows
+with 0 on hand are greyed out with an "Out" chip, rows with 1…threshold are tinted amber with a "Low" chip
+(`src/renderer/inventory/stock-level.ts`), and the card header counts both. Operators who can open
+Settings change the level from that header ("Change") or Settings → Business; the server requires
+`settings.manage`, and the insights report's "running low" uses the same number.
 
-The Staff page distinguishes employees without a system login from POS login accounts. Team profiles
+The Staff page distinguishes employees without a system login from POS login accounts. **Staff never
+have emails.** Add staff (`src/renderer/staff/AddStaffModal.tsx`) creates exactly one of two kinds —
+**Staff (no sign-in)** for clock-in/out and payroll only, or a **POS sign-in account** (username + PIN,
+role/scope auto-mapped like Settings → Users) — and both require a **monthly salary**, saved in the same
+pass (`setCompensation`, normal hours 0 = store default) so every new member appears in payroll.
+Creating an account from Settings → Users also asks for the salary. The old "existing account by email"
+option was removed. Team profiles
 include editable tenant-scoped name, position, and phone. Managers can deactivate staff without a login
 from the team roster; POS login accounts are managed in the separate Accounts tab. Team clocking
 uses staff attendance management permissions when connected. After a connected roster has been cached,
@@ -85,9 +126,9 @@ verified by the Commerce API (`POST /api/v1/pos/auth/login`), which returns a sh
 token held OS-encrypted in the Electron main process. Offline sign-in is attempted only when the server is
 genuinely unreachable, through the device-bound offline verifier and within the bounded offline authority
 (12 h normal, 24 h hard cap). A definitive rejection never falls back offline. Admin step-up verifies an
-admin on the server without replacing the signed-in operator, and fails closed offline. The first POS admin
-is created by the business owner in Admin Mobile (Staff → POS sign-in accounts); POS admins manage the team
-in the Team desk. The local `pos_users` table is a display-only roster cache (no PIN, no hash). No Clerk
+admin on the server without replacing the signed-in operator, and fails closed offline. The owner account is
+created in setup, here or in Admin Mobile; managers add people in the Staff desk. A manager signing in
+refreshes the names shown on this till's sign-in screen. The local `pos_users` table is a display-only roster cache (no PIN, no hash). No Clerk
 package, key, provider or session exists in this app; no API/server secret belongs in this repository.
 
 After authentication the application:
@@ -137,9 +178,11 @@ Automatic refresh reuses the enrolled device and installs the newest server gene
 
 ### Returns and promotions offline
 
-Offline returns require a server-issued, order-specific grant cached while connected. The cashier
-captures the returned goods and a refund request locally; the API settles it after reconnecting.
-Promotions remain server-authoritative and are unavailable during offline selling.
+Offline returns and the earlier reserved voucher-quota model are disabled by ADR-042 section 13.
+Automatic connected promotions and cashier discounts are unavailable during offline selling.
+Cached-policy emergency vouchers are a separate server opt-in (`POS_OFFLINE_CACHED_VOUCHERS=enabled`,
+default off), not a reserved stock/voucher grant. Follow the current API policy/bootstrap response;
+the presence of historical local modules does not enable an operation.
 
 An offline cash checkout calls the main-process acceptance service. One durable transaction validates
 the installed authority and policy, allocates the local receipt, stores the immutable sale/tender and
@@ -242,20 +285,18 @@ blindly retried as fresh sales.
 
 ## Receipt and fiscal boundary
 
-The completion view uses the immutable `createPosSale()` response for order number,
-product/variant/SKU lines, quantities, authoritative unit and line totals, captured cash, cash
-received, server-computed change, and completed fulfillment confirmation. The gross subtotal is the
-sum of the returned line totals and the promotion discount is the difference between that gross and
-the net `order.totalMinor`; the promotion name/code is taken from the quote the sale was confirmed
-against, never reconstructed from current configuration. There is no printer integration.
+The receipt uses the accepted server or durable offline sale snapshot for order number, product/
+variant/SKU lines, quantities, amounts, tender and change. Discounts must agree with that accepted
+data; never reconstruct accepted totals from a current catalog or live promotion configuration.
+The renderer offers the system print dialog (`window.print`), and Inventory can print barcode
+labels. This is not specialized printer-device or fiscal-printer integration.
 
-Connected POS Sale V1 shows gross merchandise total only. It does not calculate or describe VAT,
-tax-inclusive/exclusive treatment, or fiscal invoices. Tax and jurisdiction-specific fiscal
-compliance must be completed before a production deployment where required.
+Manual tender labels and receipt printing do not implement payment-provider capture, VAT/tax
+calculation or fiscal compliance. Those remain separate production requirements.
 
 ## Configuration and renderer origins
 
-Copy `.env.example` to `.env` and set the two public renderer values:
+Copy `.env.example` to `.env` and set the API origin:
 
 ```powershell
 Copy-Item .env.example .env
@@ -300,7 +341,6 @@ The packaged bundle is served by an app-owned, GET/HEAD-only static loopback lis
 
 ```text
 COMMERCE_CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://127.0.0.1:4173
-CLERK_AUTHORIZED_PARTIES=http://127.0.0.1:5173,http://127.0.0.1:4173
 ```
 
 Merge these values with any other deliberately authorized application origins. Never use `*`,
@@ -372,3 +412,14 @@ acceptances automatically:
 `acceptance:returns` drives the disposable API stack, so it runs in a separate job only when a
 sibling `clothing-commerce-api` checkout is provided via the `COMMERCE_API_CHECKOUT` repository
 variable; run it in the release environment where the API is available.
+
+## Customer balances (installments, SDK 0.57)
+
+- **Customers** desk: a banner shows how many customers owe and how many are past their promised
+  date, with a "Show only who owes" filter. Customer detail records a payment with its method
+  (cash / card / Instapay / wallet; shown in Payment history, "Not recorded" for older ones), keeps
+  "promised to pay by" dates (`customers/CustomerReminders.tsx`) and opens a WhatsApp reminder.
+- **Checkout**: an installment sale can take an optional "Pay the rest by" date; once the sale is
+  accepted the till saves it as a reminder on that customer (online only; the offline till hides it).
+- **Reports → Overview**: balance payments in the period are split by method so till cash can be
+  reconciled.

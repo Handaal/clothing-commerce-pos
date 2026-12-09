@@ -208,30 +208,21 @@ function fixture(eligible = eligibility, returned = result) {
   );
   return { client, createReturn, settleRefund };
 }
+// Step 1 loads recent till sales by itself; pick the sale, then step 2 sets one unit of line 1.
 async function selectLine() {
-  await waitFor(() =>
-    expect(
-      (screen.getByText("Load connected orders").closest("fieldset") as HTMLFieldSetElement)
-        .disabled,
-    ).toBe(false),
-  );
-  fireEvent.click(screen.getByText("Load connected orders"));
   fireEvent.click(await screen.findByText(/Order POS-42 ·/));
-  const checkbox = await screen.findByLabelText("Linen shirt · SHIRT-M");
-  await waitFor(() =>
-    expect((checkbox.closest("fieldset") as HTMLFieldSetElement).disabled).toBe(false),
-  );
-  fireEvent.click(checkbox);
+  const more = await screen.findByLabelText("One more of line 1");
+  await waitFor(() => expect((more as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(more);
 }
-// The reason control is the themed Select (a button + listbox) when the policy supplies reasons, and a
-// free-text input otherwise; pick the value whichever it is.
+// With a business reason list the reasons are chips (radio buttons); otherwise a free-text input with
+// quick chips beside it.
 async function chooseReason(reason: string) {
-  const control = screen.getByLabelText("Reason for line 1");
-  if (control.tagName === "BUTTON") {
-    fireEvent.click(control);
-    fireEvent.mouseDown(await screen.findByRole("option", { name: reason }));
+  const group = screen.queryByRole("radiogroup", { name: "Reason for line 1" });
+  if (group) {
+    fireEvent.click(screen.getByRole("radio", { name: reason }));
   } else {
-    fireEvent.change(control, { target: { value: reason } });
+    fireEvent.change(screen.getByLabelText("Reason for line 1"), { target: { value: reason } });
   }
 }
 async function review() {
@@ -243,20 +234,20 @@ describe("connected return cashier", () => {
   it("shows server eligibility, limits quantities, submits no amount and settles only after cash attestation", async () => {
     const { createReturn, settleRefund } = fixture();
     await selectLine();
-    expect(
-      screen.getByText(/Purchased: 2 · Previously returned: 0 · Remaining eligible: 2/),
-    ).toBeTruthy();
+    expect(screen.getByText(/Bought 2 · already returned 0/)).toBeTruthy();
+    // Quantities can never exceed what is still returnable.
     fireEvent.change(screen.getByLabelText("Quantity for line 1"), { target: { value: "3" } });
-    await review();
+    expect((screen.getByLabelText("Quantity for line 1") as HTMLInputElement).value).toBe("2");
+    // No reason yet: cannot review.
     expect((screen.getByText("Review return") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Quantity for line 1"), { target: { value: "1" } });
-    fireEvent.click(screen.getByLabelText("Disposition for line 1"));
-    fireEvent.mouseDown(
-      screen.getByRole("option", { name: /returns units to sellable inventory/ }),
+    // Back in stock is the default for a resaleable item.
+    expect((screen.getByLabelText("Disposition for line 1") as HTMLInputElement).checked).toBe(
+      true,
     );
-    fireEvent.click(screen.getByText("Review return"));
+    await review();
     fireEvent.click(screen.getByText("Confirm return"));
-    await screen.findByText(/Refund:.*pending/);
+    await screen.findByText(/Refund:.*to hand back/);
     expect(createReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         inventoryLocationId: "location-secret",
@@ -281,9 +272,38 @@ describe("connected return cashier", () => {
     });
     fireEvent.click(screen.getByLabelText("I have handed back the displayed cash amount."));
     fireEvent.click(screen.getByText("Record cash refund", { selector: "button" }));
-    await screen.findByText(/Refund:.*succeeded/);
-    expect(settleRefund).toHaveBeenCalledOnce();
+    await screen.findByText(/Refund:.*handed back/);
+    expect(settleRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ settlementReference: "Till log 42" }),
+    );
     expect(document.body.textContent).not.toContain("-secret");
+  });
+  it("marks a damaged item as not going back into stock", async () => {
+    const { createReturn } = fixture();
+    await selectLine();
+    fireEvent.click(screen.getByRole("button", { name: "Damaged / faulty" }));
+    expect((screen.getByLabelText("Disposition for line 1") as HTMLInputElement).checked).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByText("Review return"));
+    fireEvent.click(screen.getByText("Confirm return"));
+    await screen.findByText(/Refund:/);
+    expect(createReturn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inventoryLocationId: null,
+        lines: [
+          expect.objectContaining({ disposition: "non_restock", reason: "Damaged / faulty" }),
+        ],
+      }),
+    );
+  });
+  it("filters recent sales by order number or customer", async () => {
+    fixture();
+    await screen.findByText(/Order POS-42 ·/);
+    fireEvent.change(screen.getByLabelText("Search sales"), { target: { value: "nope" } });
+    expect(screen.queryByText(/Order POS-42 ·/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search sales"), { target: { value: "pos-42" } });
+    expect(screen.getByText(/Order POS-42 ·/)).toBeTruthy();
   });
   it("uses policy reasons and forbids electronic settlement", async () => {
     fixture(
@@ -294,13 +314,9 @@ describe("connected return cashier", () => {
       { ...result, refund: { ...result.refund, method: "electronic" } },
     );
     await selectLine();
-    const reasonControl = screen.getByLabelText("Reason for line 1");
-    expect(reasonControl.tagName).toBe("BUTTON");
-    expect(reasonControl.getAttribute("aria-haspopup")).toBe("listbox");
-    fireEvent.click(reasonControl);
-    expect(screen.getByRole("option", { name: "Size did not fit" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Damaged" })).toBeTruthy();
-    fireEvent.keyDown(reasonControl, { key: "Escape" });
+    expect(screen.getByRole("radiogroup", { name: "Reason for line 1" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Size did not fit" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Damaged" })).toBeTruthy();
     await review();
     fireEvent.click(screen.getByText("Confirm return"));
     await screen.findByText(/Electronic refunds await provider processing/);
@@ -334,7 +350,7 @@ describe("connected return cashier", () => {
       ),
     );
     fireEvent.click(screen.getByText("Recover saved return/refund"));
-    await screen.findByText(/Refund:.*pending/);
+    await screen.findByText(/Refund:.*to hand back/);
     expect(create.mock.calls[0][0]).toEqual(create.mock.calls[1][0]);
   });
 });

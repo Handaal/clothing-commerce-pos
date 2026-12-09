@@ -268,7 +268,7 @@ export function PromotionDetailDialog({
                 </span>
               </div>
               {canManage ? (
-                <div className="website-row-actions">
+                <div className="website-promo-actions">
                   <button
                     className="button button--quiet"
                     disabled={busy}
@@ -279,7 +279,7 @@ export function PromotionDetailDialog({
                   </button>
                   {promotion.status === "active" ? (
                     <button
-                      className="button button--danger"
+                      className="button button--quiet"
                       disabled={busy}
                       onClick={() => setConfirm({ kind: "pause" })}
                     >

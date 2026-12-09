@@ -7,10 +7,13 @@ import {
   type ActivityEvent,
   type ActivitySeverity,
 } from "../../shared/activity";
+import { useExportSource } from "../export/ExportContext";
+import { joinSubtitle, rangeSubtitle } from "../export/helpers";
 import { DateRangeFilter } from "../shell/DateRangeFilter";
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
+import { formatDateTime } from "../format";
 
 // The client-only activity ledger. Every click, navigation and domain event recorded on this device is
 // browsable here with who did it, when, and a comprehensive description. Modeled on the shifted-cafe-v2
@@ -30,9 +33,7 @@ function daysAgo(days: number): string {
 }
 
 function formatInstant(iso: string, locale: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(locale);
+  return formatDateTime(iso, locale);
 }
 
 const CATEGORY_LABEL_KEYS: Record<ActivityCategory, string> = {
@@ -58,14 +59,6 @@ const SEVERITY_PILL: Record<ActivitySeverity, string> = {
   warning: "pill pill--warn",
   alert: "pill pill--bad",
 };
-
-// Prepended to CSV exports so spreadsheet apps detect UTF-8 (e.g. Arabic) content. Written as an escape
-// (not a literal BOM) so it is not flagged as irregular whitespace in source.
-const UTF8_BOM = "﻿";
-
-function csvCell(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
-}
 
 export function ActivityDesk({
   bridge = typeof window === "undefined" ? undefined : window.activity,
@@ -119,36 +112,40 @@ export function ActivityDesk({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- search is applied manually, not reactively
   }, [bridge, from, to, severity, category]);
 
-  const exportCsv = () => {
-    if (events.length === 0) return;
-    const header = [
-      t("activity.col.when"),
-      t("activity.col.user"),
-      t("activity.col.section"),
-      t("activity.col.category"),
-      t("activity.col.action"),
-      t("activity.col.description"),
-      t("activity.col.severity"),
-    ];
-    const rows = events.map((event) => [
-      formatInstant(event.occurredAt, locale),
-      event.actorName ?? "—",
-      sectionLabel(event.section),
-      t(CATEGORY_LABEL_KEYS[event.category]) ?? event.category,
-      event.action,
-      event.description,
-      t(SEVERITY_LABEL_KEYS[event.severity]) ?? event.severity,
-    ]);
-    const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const blob = new Blob([`${UTF8_BOM}${csv}`], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `activity-${from}_${to}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
+  // Export (PDF / Excel) from the header menu, like the shifted-cafe-v2 activity page.
+  useExportSource(() => ({
+    title: t("nav.activity"),
+    subtitle: joinSubtitle(
+      rangeSubtitle(from, to, t),
+      severity ? t(SEVERITY_LABEL_KEYS[severity]) : null,
+      category ? t(CATEGORY_LABEL_KEYS[category]) : null,
+      search.trim() || null,
+    ),
+    filename: `activity ${from}_${to}`,
+    landscape: true,
+    sections: [
+      {
+        head: [
+          t("activity.col.when"),
+          t("activity.col.user"),
+          t("activity.col.section"),
+          t("activity.col.category"),
+          t("activity.col.action"),
+          t("activity.col.description"),
+          t("activity.col.severity"),
+        ],
+        body: events.map((event) => [
+          formatInstant(event.occurredAt, locale),
+          event.actorName ?? "—",
+          sectionLabel(event.section),
+          t(CATEGORY_LABEL_KEYS[event.category]) ?? event.category,
+          event.action,
+          event.description,
+          t(SEVERITY_LABEL_KEYS[event.severity]) ?? event.severity,
+        ]),
+      },
+    ],
+  }));
   const summary = useMemo(() => {
     const alerts = events.filter((event) => event.severity === "alert").length;
     const warnings = events.filter((event) => event.severity === "warning").length;
@@ -196,6 +193,7 @@ export function ActivityDesk({
           <label>
             {t("activity.search")}
             <input
+              className="search-input"
               value={search}
               placeholder={t("activity.searchPlaceholder")}
               onChange={(event) => setSearch(event.target.value)}
@@ -206,13 +204,6 @@ export function ActivityDesk({
           </label>
           <button className="button button--quiet" onClick={() => void load()} disabled={loading}>
             {t("activity.apply")}
-          </button>
-          <button
-            className="button button--quiet"
-            onClick={exportCsv}
-            disabled={events.length === 0}
-          >
-            {t("activity.exportCsv")}
           </button>
         </div>
       </header>

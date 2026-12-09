@@ -13,6 +13,7 @@ import type {
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { logActivity } from "../activity/log";
+import { useExportSource } from "../export/ExportContext";
 import { classifyCommerceError } from "../commerce/errors";
 import { formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { DatePicker } from "../shell/DatePicker";
@@ -21,6 +22,7 @@ import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
+import { formatDate, formatDateTime } from "../format";
 
 type SupplierDraft = {
   mode: "create" | "edit";
@@ -84,12 +86,7 @@ function emptyReminder(): ReminderDraft {
   };
 }
 function formatInstant(iso: string, locale: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale);
-}
-function formatDate(iso: string, locale: string): string {
-  const date = new Date(`${iso}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString(locale);
+  return formatDateTime(iso, locale);
 }
 
 export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
@@ -455,6 +452,72 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
       await loadMoney();
     });
 
+  // Export (PDF / Excel): suppliers with what is owed, and the purchase history in view.
+  useExportSource(() => {
+    const money = (minor: number, cur: string) => formatMoney(minor, cur, locale);
+    const cur = shownPurchases[0]?.currency ?? dues[0]?.currency ?? "EGP";
+    return {
+      title: t("nav.suppliers"),
+      ...(selected ? { subtitle: selected.name } : {}),
+      filename: t("nav.suppliers"),
+      sections: [
+        {
+          title: t("nav.suppliers"),
+          head: [
+            t("export.col.name"),
+            t("suppliers.codeCol"),
+            t("export.col.status"),
+            t("suppliers.owedCol"),
+          ],
+          alignEnd: [3],
+          body: (selected ? [selected] : suppliers).map((supplier) => {
+            const due = dueBySupplier.get(supplier.id);
+            return [
+              supplier.name,
+              supplier.code ?? "—",
+              supplier.status === "active" ? t("suppliers.active") : t("suppliers.inactive"),
+              due && due.outstandingMinor > 0 ? money(due.outstandingMinor, due.currency) : "—",
+            ];
+          }),
+        },
+        {
+          title: t("suppliers.purchaseHistory"),
+          head: [
+            t("customers.date"),
+            t("suppliers.supplierRef"),
+            t("cashier.total"),
+            t("suppliers.paid"),
+            t("suppliers.owedCol"),
+          ],
+          alignEnd: [2, 3, 4],
+          body: shownPurchases.map((item) => [
+            formatInstant(item.occurredAt, locale),
+            `${item.supplierName} · ${item.supplierReference ?? t("suppliers.noReference")}`,
+            money(item.totalMinor, item.currency),
+            money(item.effectivePaidMinor, item.currency),
+            item.outstandingMinor > 0 ? money(item.outstandingMinor, item.currency) : "—",
+          ]),
+          foot: [
+            t("export.total"),
+            String(shownPurchases.length),
+            money(
+              shownPurchases.reduce((sum, item) => sum + item.totalMinor, 0),
+              cur,
+            ),
+            money(
+              shownPurchases.reduce((sum, item) => sum + item.effectivePaidMinor, 0),
+              cur,
+            ),
+            money(
+              shownPurchases.reduce((sum, item) => sum + item.outstandingMinor, 0),
+              cur,
+            ),
+          ],
+        },
+      ],
+    };
+  });
+
   return (
     <main className="staff-shell">
       <header className="staff-topbar">
@@ -466,6 +529,7 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
           <label>
             {t("activity.search")}
             <input
+              className="search-input"
               value={query}
               placeholder={t("suppliers.searchPlaceholder")}
               onChange={(event) => setQuery(event.target.value)}

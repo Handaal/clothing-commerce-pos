@@ -20,6 +20,8 @@ export interface WebsiteAccess {
   /** Online (Storefront) orders queue (orders.read); fulfil / cancel are separate grants. */
   ordersRead: boolean;
   ordersFulfill: boolean;
+  /** Record that the customer confirmed the order (orders.fulfill; SDK 0.66 canConfirm). */
+  ordersConfirm: boolean;
   ordersCancel: boolean;
   /** Mark a shipped cash-on-delivery order delivered + collected (orders.fulfill; SDK 0.54 canCollect). */
   ordersCollect: boolean;
@@ -33,6 +35,7 @@ export const NO_WEBSITE_ACCESS: WebsiteAccess = {
   settingsManage: false,
   ordersRead: false,
   ordersFulfill: false,
+  ordersConfirm: false,
   ordersCancel: false,
   ordersCollect: false,
 };
@@ -50,6 +53,7 @@ export function websiteAccess(context: Pick<MeContextResponse, "access">): Websi
     settingsManage: settings?.canManage ?? false,
     ordersRead: orders?.canRead ?? false,
     ordersFulfill: (orders?.canRead ?? false) && (orders?.canFulfill ?? false),
+    ordersConfirm: (orders?.canRead ?? false) && (orders?.canConfirm ?? false),
     ordersCancel: (orders?.canRead ?? false) && (orders?.canCancel ?? false),
     ordersCollect:
       (orders?.canRead ?? false) && (orders?.canCollect ?? orders?.canFulfill ?? false),

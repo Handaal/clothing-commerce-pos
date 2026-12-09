@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { currencySymbol, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
+import { DatePicker } from "../shell/DatePicker";
 import { useModalA11y } from "../shell/useModalA11y";
 
 export type TenderMethod = "cash" | "card" | "instapay" | "wallet";
@@ -59,6 +60,12 @@ export function quickCashAmounts(dueMinor: number): readonly number[] {
   }
   return [dueMinor, ...[...rounded].sort((a, b) => a - b)];
 }
+
+/** A quarter, a third and half of the total, in whole pounds rounded to the nearest 10. */
+export function partPaymentAmounts(netMinor: number): readonly number[] {
+  const rounded = [4, 3, 2].map((share) => Math.round(netMinor / share / 1_000) * 1_000);
+  return [...new Set(rounded)].filter((amount) => amount > 0 && amount < netMinor);
+}
 const METHOD_LABEL_KEYS: Record<TenderMethod, string> = {
   cash: "pay.method.cash",
   card: "pay.method.card",
@@ -76,11 +83,18 @@ interface Row {
  * authoritative net total. The cash tender additionally captures physical cash received to compute
  * change. The final amounts and change are re-derived and confirmed by the Commerce API.
  */
+function todayIso(): string {
+  const date = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function PayModal({
   netMinor,
   currency,
   submitting,
   onConfirm,
+  offerBalanceDueDate = true,
   onCancel,
   lookupCustomer,
   searchCustomers,
@@ -93,7 +107,16 @@ export function PayModal({
   submitting: boolean;
   // amountPaidMinor is the deposit when the cashier chooses installments (always < netMinor). It is
   // omitted for a normal fully-settled sale. The unpaid remainder is recorded as a customer balance.
-  onConfirm: (tenders: SaleTender[], customer?: SaleCustomer, amountPaidMinor?: number) => void;
+  // balanceDueDate (YYYY-MM-DD, installments only, optional) is the date the customer promised to pay
+  // the rest by; the host saves it as a payment reminder once the sale is accepted.
+  onConfirm: (
+    tenders: SaleTender[],
+    customer?: SaleCustomer,
+    amountPaidMinor?: number,
+    balanceDueDate?: string,
+  ) => void;
+  // False hides the "pay the rest by" field (the offline till cannot save reminders).
+  offerBalanceDueDate?: boolean;
   onCancel: () => void;
   // Optional phone lookup; returns the matched customer's name or null. Absent ⇒ no live matching.
   // outstandingMinor (when known) is the customer's existing unpaid installment balance, shown so the
@@ -117,10 +140,10 @@ export function PayModal({
     { method: "cash", amount: minorToMajorInput(netMinor) },
   ]);
   const [cashReceived, setCashReceived] = useState("");
-  // Installment ("pay later") state: when on, the tenders settle only the deposit and the remainder
-  // becomes a customer debt — so a customer is mandatory. The deposit is entered in major units.
+  // Installment ("pay part now") state: the tenders ARE the deposit — whatever they add up to is paid
+  // now and the rest becomes a customer debt, so a customer is mandatory. One amount, typed once.
   const [installment, setInstallment] = useState(false);
-  const [deposit, setDeposit] = useState("");
+  const [balanceDueDate, setBalanceDueDate] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [matchedName, setMatchedName] = useState<string | null>(null);
@@ -219,16 +242,21 @@ export function PayModal({
 
   const amounts = useMemo(() => rows.map((row) => parseMajorToMinor(row.amount)), [rows]);
   const sum = amounts.reduce<number>((total, value) => total + (value ?? 0), 0);
-  // The deposit (installment) or the full net is what the tenders must settle now.
-  const depositMinor = installment ? parseMajorToMinor(deposit) : null;
-  const settleTarget = installment ? (depositMinor ?? 0) : netMinor;
-  const remaining = settleTarget - sum;
+  // A normal sale must settle the full net. An installment settles exactly what its tenders add up to.
+  const depositMinor = installment ? sum : null;
+  const remaining = installment ? 0 : netMinor - sum;
   // The unpaid balance recorded as a customer debt (installment only, deposit strictly below net).
   const balanceMinor =
     installment && depositMinor !== null ? Math.max(0, netMinor - depositMinor) : 0;
   const cashIndex = rows.findIndex((row) => row.method === "cash");
   const cashAmountMinor = cashIndex >= 0 ? (amounts[cashIndex] ?? 0) : 0;
-  const cashReceivedMinor = cashIndex >= 0 ? parseMajorToMinor(cashReceived) : null;
+  // Paying a part is usually the exact amount, so an empty "cash received" means exactly that there.
+  const cashReceivedMinor =
+    cashIndex < 0
+      ? null
+      : installment && cashReceived.trim() === ""
+        ? cashAmountMinor
+        : parseMajorToMinor(cashReceived);
   const change =
     cashIndex >= 0 && cashReceivedMinor !== null ? cashReceivedMinor - cashAmountMinor : 0;
 
@@ -260,18 +288,19 @@ export function PayModal({
   function addRow() {
     const next = availableToAdd[0];
     if (!next) return;
-    // Seed the new tender with whatever is still outstanding so the split balances quickly.
+    // Seed the new tender with whatever is still outstanding so the split balances quickly (a part
+    // payment has nothing to balance against, so it starts empty).
     const seed = remaining > 0 ? minorToMajorInput(remaining) : "";
     setRows((current) => [...current, { method: next, amount: seed }]);
   }
   function removeRow(index: number) {
     setRows((current) => current.filter((_, i) => i !== index));
   }
-  // Toggling installments collapses back to a single cash tender: in installment mode it is seeded
-  // empty (the cashier enters the deposit), in full mode it is reseeded to the net total as before.
+  // Switching collapses back to a single cash tender: empty for a part payment (the cashier types what
+  // the customer pays now), reseeded to the net total for a full one.
   function toggleInstallment(next: boolean) {
+    if (next === installment) return;
     setInstallment(next);
-    setDeposit("");
     setCashReceived("");
     setRows([{ method: "cash", amount: next ? "" : minorToMajorInput(netMinor) }]);
   }
@@ -289,8 +318,125 @@ export function PayModal({
       disableFreeformCustomer || !freeformValid
         ? undefined
         : { name: customerName.trim(), phone: normalizePhone(customerPhone) };
-    onConfirm(tenders, customer, installment ? (depositMinor as number) : undefined);
+    onConfirm(
+      tenders,
+      customer,
+      installment ? (depositMinor as number) : undefined,
+      installment && offerBalanceDueDate && balanceDueDate !== "" ? balanceDueDate : undefined,
+    );
   }
+
+  const partAmounts = installment ? partPaymentAmounts(netMinor) : [];
+  // The customer owes the balance, so a part payment asks for them first; otherwise they come last.
+  const customerBlock = (
+    <>
+      {disableFreeformCustomer ? (
+        presetCustomer ? (
+          <div className="pay-customer pay-customer--preset">
+            <p className="eyebrow">{t("pay.installmentCustomer")}</p>
+            <div className="pay-customer__preset">
+              <strong>{presetCustomer.name}</strong>
+              <span>{presetCustomer.phone}</span>
+              <span>
+                {t("pay.currentBalance", {
+                  amount: formatMoney(presetCustomer.balanceMinor, currency, locale),
+                })}
+              </span>
+            </div>
+          </div>
+        ) : null
+      ) : (
+        <div className="pay-customer">
+          <p className="eyebrow">
+            {customerRequired ? t("pay.customerRequired") : t("pay.customerOptional")}
+          </p>
+          <div className="pay-customer__fields">
+            <input
+              aria-label={t("pay.customerPhone")}
+              inputMode="tel"
+              placeholder={t("pay.phonePlaceholder")}
+              value={customerPhone}
+              disabled={submitting}
+              readOnly={matchedName !== null}
+              onChange={(event) => {
+                setCustomerPhone(event.target.value);
+                setCustomerQuery(event.target.value);
+              }}
+            />
+            <input
+              aria-label={t("pay.customerName")}
+              placeholder={t("pay.namePlaceholder")}
+              value={customerName}
+              disabled={submitting}
+              onChange={(event) => {
+                setCustomerName(event.target.value);
+                if (!matchedName) setCustomerQuery(event.target.value);
+              }}
+            />
+          </div>
+          {suggestions.length > 0 ? (
+            <ul className="pay-customer__suggestions" role="listbox">
+              {suggestions.map((match) => (
+                <li key={match.id}>
+                  <button
+                    type="button"
+                    className="pay-customer__suggestion"
+                    disabled={submitting}
+                    onClick={() => pickCustomer(match)}
+                  >
+                    <strong>{match.name}</strong>
+                    <span>{match.phone}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {lookingUp ? (
+            <span className="pay-customer__status">{t("pay.checking")}</span>
+          ) : matchedName ? (
+            <span className="pay-customer__status pay-customer__status--match">
+              <span>
+                {t("pay.existing", { name: matchedName })}
+                {matchedOutstanding > 0 ? (
+                  <span className="pay-customer__owes">
+                    {" · "}
+                    {t("pay.existingOwes", {
+                      amount: formatMoney(matchedOutstanding, currency, locale),
+                    })}
+                  </span>
+                ) : null}
+              </span>
+              <button
+                type="button"
+                className="button button--quiet"
+                disabled={submitting}
+                onClick={() => {
+                  setCustomerPhone("");
+                  setCustomerName("");
+                  setMatchedName(null);
+                  setCustomerQuery("");
+                }}
+              >
+                {t("pay.changePhone")}
+              </button>
+            </span>
+          ) : customerPartial ? (
+            <span className="pay-customer__status pay-customer__status--hint">
+              {t("pay.partialHint")}
+            </span>
+          ) : phoneValid && customerName.trim() === "" ? (
+            <span className="pay-customer__status pay-customer__status--hint">
+              {t("pay.newCustomer")}
+            </span>
+          ) : customerRequired && !customerValid ? (
+            <span className="pay-customer__status pay-customer__status--hint">
+              {t("pay.customerRequiredHint")}
+            </span>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
 
   const dialogRef = useModalA11y<HTMLDivElement>(onCancel);
   return (
@@ -307,12 +453,33 @@ export function PayModal({
           <strong>{formatMoney(netMinor, currency, locale)}</strong>
         </div>
 
+        {canOfferInstallment ? (
+          <div className="pay-modes" role="group" aria-label={t("pay.modes")}>
+            {[false, true].map((part) => (
+              <button
+                key={String(part)}
+                type="button"
+                className={`pay-mode${installment === part ? " pay-mode--active" : ""}`}
+                aria-pressed={installment === part}
+                disabled={submitting}
+                onClick={() => toggleInstallment(part)}
+              >
+                <strong>{t(part ? "pay.modePart" : "pay.modeFull")}</strong>
+                <small>{t(part ? "pay.modePartHint" : "pay.modeFullHint")}</small>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {installment ? customerBlock : null}
+
         {offlineTenderNotice && rows.some((row) => row.method !== "cash") ? (
           <p className="pay-offline-notice" role="note">
             {t("pay.offlineNonCashNotice")}
           </p>
         ) : null}
 
+        {installment ? <p className="eyebrow">{t("pay.payingNow")}</p> : null}
         <div className="pay-rows">
           {rows.map((row, index) => (
             <div className="pay-row" key={index}>
@@ -337,6 +504,7 @@ export function PayModal({
                 <input
                   inputMode="decimal"
                   placeholder="0.00"
+                  aria-label={t(installment ? "pay.payingNow" : "pay.tenderAmount")}
                   value={row.amount}
                   disabled={submitting}
                   onChange={(event) => setAmount(index, event.target.value)}
@@ -357,6 +525,22 @@ export function PayModal({
           ))}
         </div>
 
+        {installment && rows.length === 1 ? (
+          <div className="pay-quick-cash" role="group" aria-label={t("pay.quickParts")}>
+            {partAmounts.map((amount) => (
+              <button
+                key={amount}
+                type="button"
+                className={`pay-quick-cash__button${sum === amount ? " pay-quick-cash__button--active" : ""}`}
+                disabled={submitting}
+                onClick={() => setAmount(0, minorToMajorInput(amount))}
+              >
+                {formatMoney(amount, currency, locale)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         {availableToAdd.length > 0 ? (
           <button
             type="button"
@@ -370,17 +554,19 @@ export function PayModal({
 
         {cashIndex >= 0 ? (
           <label className="cash-field">
-            {t("pay.cashReceived")} <span>{symbol}</span>
+            {t(installment ? "pay.cashReceivedIfMore" : "pay.cashReceived")} <span>{symbol}</span>
             <input
               inputMode="decimal"
-              placeholder="0.00"
+              placeholder={
+                installment && cashAmountMinor > 0 ? minorToMajorInput(cashAmountMinor) : "0.00"
+              }
               value={cashReceived}
               disabled={submitting}
               onChange={(event) => setCashReceived(event.target.value)}
             />
           </label>
         ) : null}
-        {cashIndex >= 0 && cashAmountMinor > 0 ? (
+        {!installment && cashIndex >= 0 && cashAmountMinor > 0 ? (
           <div className="pay-quick-cash" role="group" aria-label={t("pay.quickCash")}>
             {/* Round-ups first, then "Exact" last as the full-width button — exact cash is the most
                 common tender, so it gets the biggest target. */}
@@ -404,157 +590,32 @@ export function PayModal({
           </div>
         ) : null}
 
-        {canOfferInstallment ? (
+        {installment ? (
           <div className="pay-installment">
-            <label className="pay-installment__toggle">
-              <input
-                type="checkbox"
-                checked={installment}
-                disabled={submitting}
-                onChange={(event) => toggleInstallment(event.target.checked)}
-              />
-              <span>{t("pay.installmentToggle")}</span>
-            </label>
-            {installment ? (
-              <>
-                <label className="pay-amount pay-installment__deposit">
-                  <span>{t("pay.depositNow")}</span>
-                  <span>{symbol}</span>
-                  <input
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    value={deposit}
-                    disabled={submitting}
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      setDeposit(next);
-                      // With a single tender the deposit IS that tender's amount — mirror it so the
-                      // cashier doesn't have to type the same figure twice (otherwise "Remaining"
-                      // shows the whole deposit and Complete sale stays disabled). Splits stay manual.
-                      setRows((current) =>
-                        current.length === 1 ? [{ ...current[0], amount: next }] : current,
-                      );
-                    }}
-                  />
-                </label>
-                <div className="pay-installment__balance">
-                  <span>{t("pay.balanceOwed")}</span>
-                  <strong>{formatMoney(balanceMinor, currency, locale)}</strong>
-                </div>
-                {!depositValid && deposit.trim() !== "" ? (
-                  <span className="pay-customer__status pay-customer__status--hint">
-                    {t("pay.depositHint")}
-                  </span>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        ) : null}
-
-        {disableFreeformCustomer ? (
-          presetCustomer ? (
-            <div className="pay-customer pay-customer--preset">
-              <p className="eyebrow">{t("pay.installmentCustomer")}</p>
-              <div className="pay-customer__preset">
-                <strong>{presetCustomer.name}</strong>
-                <span>{presetCustomer.phone}</span>
-                <span>
-                  {t("pay.currentBalance", {
-                    amount: formatMoney(presetCustomer.balanceMinor, currency, locale),
-                  })}
-                </span>
-              </div>
+            <div className="pay-installment__balance" data-testid="pay-balance">
+              <span>{t("pay.balanceOwed")}</span>
+              <strong>{formatMoney(balanceMinor, currency, locale)}</strong>
             </div>
-          ) : null
-        ) : (
-          <div className="pay-customer">
-            <p className="eyebrow">
-              {customerRequired ? t("pay.customerRequired") : t("pay.customerOptional")}
-            </p>
-            <div className="pay-customer__fields">
-              <input
-                aria-label={t("pay.customerPhone")}
-                inputMode="tel"
-                placeholder={t("pay.phonePlaceholder")}
-                value={customerPhone}
-                disabled={submitting}
-                readOnly={matchedName !== null}
-                onChange={(event) => {
-                  setCustomerPhone(event.target.value);
-                  setCustomerQuery(event.target.value);
-                }}
-              />
-              <input
-                aria-label={t("pay.customerName")}
-                placeholder={t("pay.namePlaceholder")}
-                value={customerName}
-                disabled={submitting}
-                onChange={(event) => {
-                  setCustomerName(event.target.value);
-                  if (!matchedName) setCustomerQuery(event.target.value);
-                }}
-              />
-            </div>
-            {suggestions.length > 0 ? (
-              <ul className="pay-customer__suggestions" role="listbox">
-                {suggestions.map((match) => (
-                  <li key={match.id}>
-                    <button
-                      type="button"
-                      className="pay-customer__suggestion"
-                      disabled={submitting}
-                      onClick={() => pickCustomer(match)}
-                    >
-                      <strong>{match.name}</strong>
-                      <span>{match.phone}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {sum >= netMinor ? (
+              <span className="pay-customer__status pay-customer__status--hint">
+                {t("pay.depositHint")}
+              </span>
             ) : null}
-            {lookingUp ? (
-              <span className="pay-customer__status">{t("pay.checking")}</span>
-            ) : matchedName ? (
-              <span className="pay-customer__status pay-customer__status--match">
-                <span>
-                  {t("pay.existing", { name: matchedName })}
-                  {matchedOutstanding > 0 ? (
-                    <span className="pay-customer__owes">
-                      {" · "}
-                      {t("pay.existingOwes", {
-                        amount: formatMoney(matchedOutstanding, currency, locale),
-                      })}
-                    </span>
-                  ) : null}
-                </span>
-                <button
-                  type="button"
-                  className="button button--quiet"
+            {offerBalanceDueDate ? (
+              <div className="pay-installment__due">
+                <span>{t("pay.balanceDueBy")}</span>
+                <DatePicker
+                  value={balanceDueDate}
+                  min={todayIso()}
+                  ariaLabel={t("pay.balanceDueBy")}
                   disabled={submitting}
-                  onClick={() => {
-                    setCustomerPhone("");
-                    setCustomerName("");
-                    setMatchedName(null);
-                    setCustomerQuery("");
-                  }}
-                >
-                  {t("pay.changePhone")}
-                </button>
-              </span>
-            ) : customerPartial ? (
-              <span className="pay-customer__status pay-customer__status--hint">
-                {t("pay.partialHint")}
-              </span>
-            ) : phoneValid && customerName.trim() === "" ? (
-              <span className="pay-customer__status pay-customer__status--hint">
-                {t("pay.newCustomer")}
-              </span>
-            ) : customerRequired && !customerValid ? (
-              <span className="pay-customer__status pay-customer__status--hint">
-                {t("pay.customerRequiredHint")}
-              </span>
+                  onChange={setBalanceDueDate}
+                />
+              </div>
             ) : null}
           </div>
+        ) : (
+          customerBlock
         )}
 
         <div className="pay-summary">

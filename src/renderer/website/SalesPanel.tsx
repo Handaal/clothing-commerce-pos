@@ -8,12 +8,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatDateTime } from "../format";
 import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
+import { DateTimeField } from "../shell/DateTimeField";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
 import { loadAllProducts, type ProductItem } from "./access";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ConflictNotice } from "./ConflictNotice";
+import { findSaleConflicts, type Conflict } from "./conflicts";
 import type { FieldError } from "./content-form";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
@@ -25,6 +28,7 @@ import {
   formatPercentBasisPoints,
   previewSalePrice,
   saleLiveState,
+  saleSkipsPricesBelow,
   saleStateTone,
   saleToForm,
   validateSaleForm,
@@ -305,6 +309,8 @@ function SaleEditor({
   // A retry of the exact same request (e.g. after a network failure) replays its idempotency key so the
   // server cannot create the sale twice; any edit to the form gets a fresh key.
   const [attempt, setAttempt] = useState<{ body: string; key: string } | null>(null);
+  // Other live/scheduled sales this one would overlap (advisory; "Save anyway" continues).
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
 
   const needsProducts = form.scope === "products";
   useEffect(() => {
@@ -332,15 +338,30 @@ function SaleEditor({
   function update<K extends keyof SaleFormState>(key: K, value: SaleFormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
+    setConflicts([]);
   }
 
-  const submit = async () => {
+  const submit = async (overlapAccepted = false) => {
     const next = validateSaleForm(form);
     setErrors(next);
     if (Object.values(next).some(Boolean)) {
       toast.error(t("website.err.fixFields"));
       return;
     }
+    const willBeActive = sale ? sale.status === "active" : form.active;
+    if (!overlapAccepted && willBeActive) {
+      try {
+        const found = await findSaleConflicts(client, {
+          ...buildCreateSaleRequest(form),
+          id: sale?.id,
+        });
+        setConflicts(found);
+        if (found.length > 0) return;
+      } catch {
+        // Advisory only: a failed check never blocks the save.
+      }
+    }
+    setConflicts([]);
     const body = JSON.stringify(form);
     const idempotencyKey = attempt?.body === body ? attempt.key : crypto.randomUUID();
     setAttempt({ body, key: idempotencyKey });
@@ -436,6 +457,14 @@ function SaleEditor({
             <s className="muted">{formatMoney(PREVIEW_PRICE_MINOR, form.currency, locale)}</s>
             <strong>{preview !== null ? formatMoney(preview, form.currency, locale) : "—"}</strong>
           </div>
+          {(() => {
+            const below = saleSkipsPricesBelow(form);
+            return below !== null ? (
+              <p className="muted settings-grid__wide" data-testid="website-sale-skip-note">
+                {t("website.sales.skipNote", { amount: formatMoney(below, form.currency, locale) })}
+              </p>
+            ) : null;
+          })()}
 
           <label className="field">
             {t("website.sales.appliesTo")}
@@ -511,28 +540,28 @@ function SaleEditor({
           ) : null}
 
           <p className="muted settings-grid__wide">{t("website.sales.scheduleHelp")}</p>
-          <label className="field">
-            {t("website.sales.startsAt")}
-            <input
-              type="datetime-local"
+          <div>
+            <DateTimeField
+              label={t("website.sales.startsAt")}
               value={form.startsAt}
               disabled={saving}
-              data-testid="website-sale-starts"
-              onChange={(event) => update("startsAt", event.target.value)}
+              clearable
+              testId="website-sale-starts"
+              onChange={(next) => update("startsAt", next)}
             />
             {fieldError(errors.startsAt)}
-          </label>
-          <label className="field">
-            {t("website.sales.endsAt")}
-            <input
-              type="datetime-local"
+          </div>
+          <div>
+            <DateTimeField
+              label={t("website.sales.endsAt")}
               value={form.endsAt}
               disabled={saving}
-              data-testid="website-sale-ends"
-              onChange={(event) => update("endsAt", event.target.value)}
+              clearable
+              testId="website-sale-ends"
+              onChange={(next) => update("endsAt", next)}
             />
             {fieldError(errors.endsAt)}
-          </label>
+          </div>
           {sale ? null : (
             <label className="field settings-check settings-grid__wide">
               <input
@@ -545,6 +574,13 @@ function SaleEditor({
             </label>
           )}
         </div>
+        <ConflictNotice
+          kind="sale"
+          conflicts={conflicts}
+          disabled={saving}
+          testId="website-sale-conflict"
+          onProceed={() => void submit(true)}
+        />
         <div className="staff-modal__actions">
           <button className="button button--quiet" onClick={onCancel} disabled={saving}>
             {t("common.cancel")}

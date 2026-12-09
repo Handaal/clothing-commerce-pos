@@ -1,3 +1,4 @@
+import { ReceiptDesignSchema } from "@shifted/clothing-commerce-sdk";
 import { describe, expect, it } from "vitest";
 
 import { receiptIdentity, type BranchIdentity, type BusinessIdentity } from "./receipt-identity";
@@ -7,6 +8,7 @@ function business(overrides: Partial<BusinessIdentity> = {}): BusinessIdentity {
     displayName: "Dev Store",
     legalName: "Dev Store LLC",
     taxIdentifier: "EG-123456789",
+    receipt: ReceiptDesignSchema.parse({}),
     ...overrides,
   };
 }
@@ -42,9 +44,8 @@ describe("receiptIdentity", () => {
       "12 Nile Corniche",
       "Floor 2",
       "Cairo, Cairo Governorate, 11511",
-      "EG",
     ]);
-    expect(identity.branchContactLines).toEqual(["+20 2 1234 5678", "shop@example.com"]);
+    expect(identity.branchPhone).toBe("+20 2 1234 5678");
     expect(identity.receiptFooter).toBe("Thank you for shopping with us!");
   });
 
@@ -72,7 +73,7 @@ describe("receiptIdentity", () => {
       }),
     );
     expect(identity.branchAddressLines).toEqual([]);
-    expect(identity.branchContactLines).toEqual([]);
+    expect(identity.branchPhone).toBeNull();
     expect(identity.receiptFooter).toBeNull();
     // The required identity still renders.
     expect(identity.businessName).toBe("Dev Store");
@@ -90,7 +91,7 @@ describe("receiptIdentity", () => {
         postalCode: null,
       }),
     );
-    expect(identity.branchAddressLines).toEqual(["Cairo", "EG"]);
+    expect(identity.branchAddressLines).toEqual(["Cairo"]);
   });
 
   it("normalizes blank strings to absent", () => {
@@ -100,6 +101,6 @@ describe("receiptIdentity", () => {
     );
     expect(identity.legalName).toBeNull();
     expect(identity.receiptFooter).toBeNull();
-    expect(identity.branchContactLines).toEqual(["shop@example.com"]);
+    expect(identity.branchPhone).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
 import type { HeldCart } from "./held";
 import { cartTotal } from "./cart";
+import { formatDateTime } from "../format";
 
 export function HeldCartsPanel({
   carts,
@@ -41,7 +42,7 @@ export function HeldCartsPanel({
         {carts.map((cart) => (
           <div className="held-cart-row" key={cart.id}>
             <div>
-              <strong>{new Date(cart.heldAt).toLocaleString(locale)}</strong>
+              <strong>{formatDateTime(cart.heldAt, locale)}</strong>
               <span>
                 {t("cashier.lines", { count: cart.lines.length })} ·{" "}
                 {formatMoney(cartTotal(cart.lines), currency, locale)}

@@ -30,6 +30,7 @@ export function parseReturnIntent(value: unknown): ReturnIntent {
     "inventoryLocationId",
     "refundMode",
     "settlementReference",
+    "registerId",
   ]);
   if (input.refundMode !== undefined && input.refundMode !== "pending")
     throw new Error("Create the pending return before recording cash settlement.");
@@ -61,5 +62,7 @@ export function parseReturnIntent(value: unknown): ReturnIntent {
     inventoryLocationId: location,
     refundMode: "pending",
     settlementReference: null,
+    // The till the cash goes back out of, so the refund counts against that till's drawer.
+    ...(input.registerId == null ? {} : { registerId: uuid(input.registerId) }),
   };
 }

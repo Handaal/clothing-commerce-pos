@@ -12,12 +12,16 @@ export function describeWebsiteError(error: unknown, t: Translate): string {
     switch (error.code) {
       case "PROMOTION_ECONOMICS_LOCKED":
         return t("website.err.economicsLocked");
+      case "STOREFRONT_CONTENT_CHANGED":
+        return t("website.home.changedElsewhere");
       case "IDEMPOTENCY_CONFLICT":
         return t("website.err.duplicate");
       case "ORDER_ALREADY_FULFILLED":
         return t("website.err.orderShipped");
       case "ORDER_CANCELLED":
         return t("website.err.orderCancelled");
+      case "ORDER_NOT_CONFIRMED":
+        return t("website.err.notConfirmed");
       case "ORDER_NOT_FULLY_SHIPPED":
         return t("website.err.notFullyShipped");
       case "PAYMENT_NOT_CASH_ON_DELIVERY":

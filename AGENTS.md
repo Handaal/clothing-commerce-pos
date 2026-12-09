@@ -4,7 +4,7 @@
 
 1. This file and this repo's `README.md`.
 2. The API canonical platform state: `clothing-commerce-api/docs/platform/current-v1-state.md`
-   (verified merged state, invariants, current SDK, deferred decisions, roadmap).
+   (reviewed local state and historical context, invariants, current SDK, deferred decisions, roadmap).
 3. The current SDK README (this repo vendors `@shifted/clothing-commerce-sdk`; see `package.json` for
    the pinned version) and the POS phase docs in the API repo (`docs/pos/*`).
 
@@ -26,5 +26,5 @@ never global truth. The Commerce API is authoritative for rules, authorization, 
 8. Offline changes must eventually synchronize through versioned, idempotent API operations.
 9. POS and online share one central product, inventory, order, and customer domain.
 10. Maintain compatibility with supported API/SDK versions and installed-client grace periods.
-11. Do not add checkout, hardware, SQLite, synchronization, or business features in Phase 1A-R.
+11. Historical Phase 1A-R restricted checkout/SQLite/sync; that foundation phase is complete. Preserve the current secure desktop and online-first offline scope for later features.
 12. Run install, format, lint, typecheck, tests, and production packaging for completed work.

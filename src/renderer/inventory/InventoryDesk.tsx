@@ -6,8 +6,13 @@ import type {
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
+import { useExportSource } from "../export/ExportContext";
+import { joinSubtitle } from "../export/helpers";
 import { AddProductModal } from "./AddProductModal";
+import { announceCatalogChanged } from "../catalog/catalog-events";
+import { leafCategoryIds, loadActiveCategories } from "../catalog/categories";
 import { BarcodeLabelModal } from "./BarcodeLabelModal";
+import { DEFAULT_LOW_STOCK_THRESHOLD, stockLevel } from "./stock-level";
 import { BUSINESS_CURRENCY, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { AdminGate } from "../shell/AdminGate";
 import { Icons } from "../shell/icons";
@@ -15,9 +20,21 @@ import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
+import { useLiveRefresh } from "../shell/useLiveRefresh";
 import { useModalA11y } from "../shell/useModalA11y";
+import { ConfirmDialog } from "../website/ConfirmDialog";
 
 type StockRow = InventoryListResponse["items"][number];
+type ProductStatus = "draft" | "active" | "archived";
+
+// Archive / reactivate a whole product (every size/colour of it). Archived works like a delete that
+// can be undone: the product leaves the till, the website and the stock totals, and its rows sink to
+// the bottom of the list, where it can be reactivated.
+type StatusTarget = {
+  action: "archive" | "reactivate";
+  productId: string;
+  productName: string;
+};
 
 // Slug derived from the (possibly renamed) product. `updateProduct` is a PATCH that still requires a
 // slug, and the POS cannot read the product's current slug back, so we regenerate a unique one from the
@@ -76,14 +93,22 @@ type EditDraft = {
   sellingPrice: string;
   originalCostMinor: number | null;
   unitCost: string;
-  // Category is modelled as a single collection membership (matching the Add-product flow). "" = none.
-  // The current collection ids let the save reconcile membership only when the selection changes.
+  // Category: the product's main catalogue category (its first most-specific one; "" = none). The full
+  // current id list lets the save swap just that one and keep any other categories the product has.
   currentCategoryIds: readonly string[];
+  originalCategoryId: string;
   categoryId: string;
 };
 type Draft = ReceiveDraft | AdjustDraft | TransferDraft | EditDraft;
 
-export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
+export function InventoryDesk({
+  client,
+  canEditThreshold = false,
+}: {
+  client: TenantCommerceClient;
+  /** True when the operator may change business settings (settings.manage); shows the threshold editor. */
+  canEditThreshold?: boolean;
+}) {
   const { t, locale } = useI18n();
   const [locations, setLocations] = useState<InventoryLocation[]>([]);
   const [locationId, setLocationId] = useState<string | null>(null);
@@ -97,6 +122,8 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [addingProduct, setAddingProduct] = useState(false);
   const [labelRow, setLabelRow] = useState<StockRow | null>(null);
+  // Running-low threshold editor (business setting; the inventory list carries the saved value).
+  const [thresholdDraft, setThresholdDraft] = useState<string | null>(null);
   // Stock valuation (selling value + cost value) is owner-only. Hidden until an admin unlocks it via
   // PIN; the reveal lasts for the session so the admin isn't re-prompted on every refresh.
   const [valuesRevealed, setValuesRevealed] = useState(false);
@@ -107,10 +134,13 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
   const [brandNames, setBrandNames] = useState<Map<string, string>>(new Map());
   const [categoriesByProduct, setCategoriesByProduct] = useState<Map<string, string[]>>(new Map());
   const [categoryNames, setCategoryNames] = useState<string[]>([]);
-  // Id-based category data for the edit modal: the full collection list to choose from, and each
-  // product's current collection ids so the save only rewrites membership that actually changed.
+  // Id-based category data for the edit modal: the category list to choose from, each product's current
+  // category ids (all of them, so a save keeps the others) and its main (most specific) one.
   const [categoryList, setCategoryList] = useState<{ id: string; name: string }[]>([]);
   const [categoryIdsByProduct, setCategoryIdsByProduct] = useState<Map<string, string[]>>(
+    new Map(),
+  );
+  const [mainCategoryByProduct, setMainCategoryByProduct] = useState<Map<string, string>>(
     new Map(),
   );
   const [brandFilter, setBrandFilter] = useState("");
@@ -120,6 +150,9 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
   // an absolutely-positioned dropdown would be cut off.
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+  // productId -> lifecycle status (from the product list loaded with the categories below).
+  const [statusByProduct, setStatusByProduct] = useState<Map<string, ProductStatus>>(new Map());
+  const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
 
   const locationName = useCallback(
     (id: string) => locations.find((loc) => loc.id === id)?.displayName ?? id,
@@ -157,25 +190,46 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
     };
   }, [client]);
 
-  // Category (collection) membership: build productId -> [category name]. Collections are few, so
-  // fetching each one's product ids up front is cheap and avoids per-row lookups. Exposed as a callback
-  // so an edit that repoints a product's category can refresh the column without a full remount.
+  // Catalogue categories (the same ones the till's category bar, the Storefront menu and Admin Mobile
+  // use — not collections): build productId -> [category label]. Product details carry the category ids;
+  // the catalogue is small, so reading each product once up front avoids per-row lookups. Exposed as a
+  // callback so an edit that repoints a product's category can refresh the column without a remount.
   const loadCategories = useCallback(async () => {
-    const response = await client.listCollections();
-    const active_ = response.collections.filter((c) => c.status !== "archived");
-    const details = await Promise.all(active_.map((c) => client.getCollection(c.id)));
+    const categories = await loadActiveCategories(client);
+    const byId = new Map(categories.map((category) => [category.id, category]));
+    const productIds: string[] = [];
+    const statuses = new Map<string, ProductStatus>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      // No status filter: archived products are listed too, so their rows can be marked and reactivated.
+      const response = await client.listProducts({ limit: 100, ...(cursor ? { cursor } : {}) });
+      productIds.push(...response.items.map((item) => item.id));
+      for (const item of response.items) statuses.set(item.id, item.status);
+      if (!response.pageInfo.hasMore || !response.pageInfo.nextCursor) break;
+      cursor = response.pageInfo.nextCursor;
+    }
+    setStatusByProduct(statuses);
+    const details = await Promise.all(productIds.map((id) => client.getProduct(id)));
     const byProduct = new Map<string, string[]>();
     const idsByProduct = new Map<string, string[]>();
-    active_.forEach((collection, index) => {
-      for (const productId of details[index].productIds) {
-        byProduct.set(productId, [...(byProduct.get(productId) ?? []), collection.name]);
-        idsByProduct.set(productId, [...(idsByProduct.get(productId) ?? []), collection.id]);
+    const mainByProduct = new Map<string, string>();
+    for (const detail of details) {
+      const ids = detail.categoryIds ?? [];
+      const leaves = leafCategoryIds(ids, byId);
+      idsByProduct.set(detail.product.id, [...ids]);
+      if (leaves.length > 0) {
+        byProduct.set(
+          detail.product.id,
+          leaves.map((id) => byId.get(id)!.label),
+        );
+        mainByProduct.set(detail.product.id, leaves[0]!);
       }
-    });
+    }
     setCategoriesByProduct(byProduct);
-    setCategoryNames(active_.map((c) => c.name));
-    setCategoryList(active_.map((c) => ({ id: c.id, name: c.name })));
+    setCategoryNames(categories.map((category) => category.label));
+    setCategoryList(categories.map((category) => ({ id: category.id, name: category.label })));
     setCategoryIdsByProduct(idsByProduct);
+    setMainCategoryByProduct(mainByProduct);
   }, [client]);
 
   useEffect(() => {
@@ -220,6 +274,15 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading transition for an external read
     void loadLevels();
   }, [loadLevels]);
+
+  // Sales, website orders and other tills move stock while this page is open.
+  useLiveRefresh(() => {
+    if (!list || !locationId || loading || list.items.length > 100) return;
+    void client
+      .listInventory({ inventoryLocationId: locationId, limit: 100 })
+      .then((fresh) => setList((current) => (current === list ? fresh : current)))
+      .catch(() => undefined);
+  });
 
   const loadMore = useCallback(async () => {
     if (!list?.pageInfo.hasMore || !locationId) return;
@@ -338,31 +401,21 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
               unitCostMinor: costMinor,
             });
           }
-          // Category change: reconcile collection membership. `setCollectionProducts` replaces a
-          // collection's whole member set, so read each affected collection and add/remove just this
-          // product. Only runs when the single-select value actually changed, so multi-category
-          // products are left untouched unless the operator deliberately repoints the category.
-          const originalCategoryId = draft.currentCategoryIds[0] ?? "";
-          if (draft.categoryId !== originalCategoryId) {
-            for (const collectionId of draft.currentCategoryIds) {
-              if (collectionId === draft.categoryId) continue;
-              const detail = await client.getCollection(collectionId);
-              await client.setCollectionProducts({
-                idempotencyKey: crypto.randomUUID(),
-                collectionId,
-                productIds: detail.productIds.filter((id) => id !== draft.productId),
-              });
-            }
-            if (draft.categoryId && !draft.currentCategoryIds.includes(draft.categoryId)) {
-              const detail = await client.getCollection(draft.categoryId);
-              await client.setCollectionProducts({
-                idempotencyKey: crypto.randomUUID(),
-                collectionId: draft.categoryId,
-                productIds: [...detail.productIds, draft.productId],
-              });
-            }
+          // Category change: swap the product's main category for the chosen one and keep any others
+          // it has. Only runs when the selection actually changed.
+          if (draft.categoryId !== draft.originalCategoryId) {
+            const kept = draft.currentCategoryIds.filter(
+              (id) => id !== draft.originalCategoryId && id !== draft.categoryId,
+            );
+            await client.setProductCategories({
+              idempotencyKey: crypto.randomUUID(),
+              productId: draft.productId,
+              categoryIds: draft.categoryId ? [...kept, draft.categoryId] : kept,
+            });
             await loadCategories();
           }
+          // Name, price or category may have changed — let the register's product grid catch up.
+          announceCatalogChanged();
         },
         t("inventory.ok.updated", { name }),
       );
@@ -392,7 +445,8 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
   };
 
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleRows: readonly StockRow[] =
+  const isArchived = (row: StockRow) => statusByProduct.get(row.productId) === "archived";
+  const filteredRows: readonly StockRow[] =
     list === null
       ? []
       : list.items.filter((row) => {
@@ -410,18 +464,59 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
           }
           return true;
         });
+  // Archived products sit at the bottom (stable: each group keeps the server's order).
+  const visibleRows: readonly StockRow[] = [
+    ...filteredRows.filter((row) => !isArchived(row)),
+    ...filteredRows.filter(isArchived),
+  ];
+  // Archived counts as deleted, so every total below covers live products only.
+  const liveRows = visibleRows.filter((row) => !isArchived(row));
+  const liveListRows = (list?.items ?? []).filter((row) => !isArchived(row));
+  const trackedSkuCount = liveListRows.length;
+  // One item = one product, however many sizes/colours (SKUs) it has.
+  const trackedItemCount = new Set(liveListRows.map((row) => row.productId)).size;
+  const archivedItemCount = new Set(
+    (list?.items ?? []).filter(isArchived).map((row) => row.productId),
+  ).size;
 
-  const totalOnHand = visibleRows.reduce((sum, row) => sum + row.onHand, 0);
+  const totalOnHand = liveRows.reduce((sum, row) => sum + row.onHand, 0);
+  const lowStockThreshold = list?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const outCount = liveRows.filter((row) => row.onHand <= 0).length;
+  const lowCount = liveRows.filter(
+    (row) => stockLevel(row.onHand, lowStockThreshold) === "low",
+  ).length;
+
+  const saveThreshold = () => {
+    if (thresholdDraft === null) return;
+    const value = Number(thresholdDraft.trim());
+    if (!/^\d+$/.test(thresholdDraft.trim()) || value < 1 || value > 1000) {
+      toast.error(t("inventory.stock.err.threshold"));
+      return;
+    }
+    void run(
+      async () => {
+        const saved = await client.updateBusinessSettings({
+          idempotencyKey: crypto.randomUUID(),
+          lowStockThreshold: value,
+        });
+        setList((current) =>
+          current ? { ...current, lowStockThreshold: saved.lowStockThreshold } : current,
+        );
+        setThresholdDraft(null);
+      },
+      t("inventory.stock.ok.threshold", { threshold: value }),
+    );
+  };
   const pageCount = Math.max(1, Math.ceil(visibleRows.length / 20));
   const currentPage = Math.min(page, pageCount);
   const pageRows = visibleRows.slice((currentPage - 1) * 20, currentPage * 20);
   // Valuation over the visible rows: stock value uses cost basis, selling value uses the active price;
   // rows with an unset cost/price simply contribute nothing to that total.
-  const totalStockValueMinor = visibleRows.reduce(
+  const totalStockValueMinor = liveRows.reduce(
     (sum, row) => sum + (row.unitCostMinor ?? 0) * row.onHand,
     0,
   );
-  const totalSellingValueMinor = visibleRows.reduce(
+  const totalSellingValueMinor = liveRows.reduce(
     (sum, row) => sum + (row.sellingPriceMinor ?? 0) * row.onHand,
     0,
   );
@@ -429,10 +524,80 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
     const cats = categoriesByProduct.get(row.productId) ?? [];
     return cats.length === 0 ? t("inventory.uncategorized") : cats.join(", ");
   };
+  const confirmStatusChange = () => {
+    if (!statusTarget) return;
+    const { action, productId, productName } = statusTarget;
+    void run(
+      async () => {
+        await client.setProductStatus({
+          idempotencyKey: crypto.randomUUID(),
+          productId,
+          status: action === "archive" ? "archived" : "active",
+        });
+        setStatusByProduct((current) =>
+          new Map(current).set(productId, action === "archive" ? "archived" : "active"),
+        );
+        setStatusTarget(null);
+        // The till's product grid only shows active products: let it catch up.
+        announceCatalogChanged();
+      },
+      action === "archive"
+        ? t("inventory.archive.done", { name: productName })
+        : t("inventory.reactivate.done", { name: productName }),
+    );
+  };
+
   const transferTargets = useMemo(
     () => locations.filter((loc) => loc.isTransferDestinationEnabled),
     [locations],
   );
+
+  // Export (PDF / Excel): every filtered row at this location (not just the page on screen). Cost
+  // and selling values are included only while the operator has revealed them behind the admin gate.
+  useExportSource(() => {
+    const money = (minor: number | null) =>
+      minor === null ? "—" : formatMoney(minor, BUSINESS_CURRENCY, locale);
+    const head = [
+      t("orders.product"),
+      t("inventory.brand"),
+      t("inventory.category"),
+      t("inventory.barcode"),
+      t("inventory.onHand"),
+      ...(valuesRevealed ? [t("inventory.unitCostCol"), t("inventory.sellingPriceCol")] : []),
+    ];
+    return {
+      title: `${t("inventory.stockLevels")} · ${locationId ? locationName(locationId) : "—"}`,
+      subtitle: joinSubtitle(
+        normalizedQuery ? query.trim() : null,
+        brandFilter ? (brandNames.get(brandFilter) ?? null) : null,
+        categoryFilter || null,
+      ),
+      filename: t("nav.inventory"),
+      landscape: valuesRevealed,
+      sections: [
+        {
+          head,
+          alignEnd: valuesRevealed ? [4, 5, 6] : [4],
+          body: visibleRows.map((row) => [
+            `${row.productName} · ${row.sku}${isArchived(row) ? ` (${t("inventory.archived")})` : ""}`,
+            brandNames.get(row.brandId) ?? "—",
+            categoryLabel(row),
+            row.barcode ?? "—",
+            row.onHand,
+            ...(valuesRevealed ? [money(row.unitCostMinor), money(row.sellingPriceMinor)] : []),
+          ]),
+          foot: [
+            t("export.total"),
+            String(liveRows.length),
+            "",
+            "",
+            totalOnHand,
+            ...(valuesRevealed ? [money(totalStockValueMinor), money(totalSellingValueMinor)] : []),
+          ],
+        },
+      ],
+    };
+  });
 
   return (
     <main className="staff-shell">
@@ -458,6 +623,7 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
           <label className="staff-filters__search">
             {t("inventory.searchLabel")}
             <input
+              className="search-input"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -524,9 +690,18 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
       ) : null}
 
       <div className="staff-stats">
-        <div className="staff-stat">
+        <div className="staff-stat" data-testid="inventory-tracked-items">
+          <span>{t("inventory.trackedItems")}</span>
+          <strong>{list ? trackedItemCount : "—"}</strong>
+          {list && archivedItemCount > 0 ? (
+            <small className="staff-stat__note">
+              {t("inventory.archivedCount", { count: archivedItemCount })}
+            </small>
+          ) : null}
+        </div>
+        <div className="staff-stat" data-testid="inventory-tracked-skus">
           <span>{t("inventory.trackedSkus")}</span>
-          <strong>{list ? list.items.length : "—"}</strong>
+          <strong>{list ? trackedSkuCount : "—"}</strong>
         </div>
         <div className="staff-stat staff-stat--accent">
           <span>
@@ -580,6 +755,28 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
         </div>
       </div>
 
+      {statusTarget ? (
+        <ConfirmDialog
+          title={
+            statusTarget.action === "archive"
+              ? t("inventory.archive.title", { name: statusTarget.productName })
+              : t("inventory.reactivate.title", { name: statusTarget.productName })
+          }
+          message={
+            statusTarget.action === "archive"
+              ? t("inventory.archive.message")
+              : t("inventory.reactivate.message")
+          }
+          confirmLabel={
+            statusTarget.action === "archive" ? t("inventory.archive") : t("inventory.reactivate")
+          }
+          tone={statusTarget.action === "archive" ? "danger" : "primary"}
+          busy={busy}
+          onConfirm={confirmStatusChange}
+          onCancel={() => setStatusTarget(null)}
+        />
+      ) : null}
+
       {valueGateOpen ? (
         <AdminGate
           title={t("inventory.revealValues")}
@@ -596,6 +793,27 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
           <h2>
             {t("inventory.stockLevels")} · {locationId ? locationName(locationId) : "—"}
           </h2>
+          {list ? (
+            <div className="stock-legend">
+              <span className="stock-legend__summary">
+                {t("inventory.stock.summary", { out: outCount, low: lowCount })}
+              </span>
+              <span className="stock-legend__threshold">
+                {t("inventory.stock.threshold", { threshold: lowStockThreshold })}
+              </span>
+              {canEditThreshold ? (
+                <button
+                  type="button"
+                  className="button button--quiet stock-legend__change"
+                  onClick={() => setThresholdDraft(String(lowStockThreshold))}
+                  disabled={busy}
+                  data-testid="low-stock-threshold-change"
+                >
+                  {t("inventory.stock.change")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="staff-table-wrap">
           <table className="staff-table">
@@ -611,177 +829,253 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((row) => (
-                <tr key={row.variantId}>
-                  <td>
-                    <strong>{row.productName}</strong>
-                    <small>{t("cashier.sku", { sku: row.sku })}</small>
-                  </td>
-                  <td className="muted">{brandNames.get(row.brandId) ?? "—"}</td>
-                  <td className="muted">{categoryLabel(row)}</td>
-                  <td className="muted">
-                    <div className="barcode-cell">
-                      <span className="barcode-cell__code">{row.barcode ?? "—"}</span>
-                      {row.barcode ? (
-                        <button
-                          type="button"
-                          className="button button--quiet barcode-cell__print"
-                          onClick={() => setLabelRow(row)}
-                        >
-                          {t("inventory.printLabels")}
-                        </button>
+              {pageRows.map((row) => {
+                const archived = isArchived(row);
+                // Archived rows aren't flagged low/out: they're out of the live stock picture.
+                const level = archived ? "ok" : stockLevel(row.onHand, lowStockThreshold);
+                return (
+                  <tr
+                    key={row.variantId}
+                    className={
+                      archived
+                        ? "stock-row stock-row--archived"
+                        : level === "ok"
+                          ? undefined
+                          : `stock-row stock-row--${level}`
+                    }
+                    data-stock-level={level}
+                    data-archived={archived ? "true" : undefined}
+                  >
+                    <td>
+                      <strong>{row.productName}</strong>
+                      {archived ? (
+                        <span className="pill stock-archived-pill">{t("inventory.archived")}</span>
                       ) : null}
-                    </div>
-                  </td>
-                  <td className="end">
-                    <strong>{row.onHand}</strong>
-                  </td>
-                  <td className="end muted">{row.version}</td>
-                  <td className="end">
-                    <div className="row-menu-wrap">
-                      <button
-                        className="row-action row-action--trigger"
-                        disabled={busy}
-                        aria-haspopup="menu"
-                        aria-expanded={menuFor === row.variantId}
-                        title={t("inventory.actions")}
-                        aria-label={t("inventory.actions")}
-                        onClick={(event) => {
-                          if (menuFor === row.variantId) {
-                            setMenuFor(null);
-                            return;
-                          }
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          setMenuPos({
-                            top: rect.bottom + 4,
-                            right: window.innerWidth - rect.right,
-                          });
-                          setMenuFor(row.variantId);
-                        }}
-                      >
-                        <Icons.edit />
-                      </button>
-                      {menuFor === row.variantId ? (
-                        <>
+                      <small>{t("cashier.sku", { sku: row.sku })}</small>
+                    </td>
+                    <td className="muted">{brandNames.get(row.brandId) ?? "—"}</td>
+                    <td className="muted">{categoryLabel(row)}</td>
+                    <td className="muted">
+                      <div className="barcode-cell">
+                        <span className="barcode-cell__code">{row.barcode ?? "—"}</span>
+                        {row.barcode && !archived ? (
                           <button
                             type="button"
-                            className="row-menu__scrim"
-                            aria-hidden="true"
-                            tabIndex={-1}
-                            onClick={() => setMenuFor(null)}
-                          />
-                          <div
-                            className="row-menu"
-                            role="menu"
-                            style={{ top: menuPos.top, right: menuPos.right }}
+                            className="button button--quiet barcode-cell__print"
+                            onClick={() => setLabelRow(row)}
                           >
+                            {t("inventory.printLabels")}
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="end">
+                      <span className="stock-onhand">
+                        {level === "ok" ? null : (
+                          <span
+                            className={`stock-chip stock-chip--${level}`}
+                            title={
+                              level === "out"
+                                ? t("inventory.stock.outTitle")
+                                : t("inventory.stock.lowTitle", { threshold: lowStockThreshold })
+                            }
+                          >
+                            {level === "out" ? t("inventory.stock.out") : t("inventory.stock.low")}
+                          </span>
+                        )}
+                        <strong>{row.onHand}</strong>
+                      </span>
+                    </td>
+                    <td className="end muted">{row.version}</td>
+                    <td className="end">
+                      <div className="row-menu-wrap">
+                        <button
+                          className="row-action row-action--trigger"
+                          disabled={busy}
+                          aria-haspopup="menu"
+                          aria-expanded={menuFor === row.variantId}
+                          title={t("inventory.actions")}
+                          aria-label={t("inventory.actions")}
+                          data-testid={`inventory-row-menu-${row.variantId}`}
+                          onClick={(event) => {
+                            if (menuFor === row.variantId) {
+                              setMenuFor(null);
+                              return;
+                            }
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            setMenuPos({
+                              top: rect.bottom + 4,
+                              right: window.innerWidth - rect.right,
+                            });
+                            setMenuFor(row.variantId);
+                          }}
+                        >
+                          <Icons.edit />
+                        </button>
+                        {menuFor === row.variantId ? (
+                          <>
                             <button
                               type="button"
-                              role="menuitem"
-                              className="row-menu__item"
-                              onClick={() => {
-                                setMenuFor(null);
-                                const currentCategoryIds =
-                                  categoryIdsByProduct.get(row.productId) ?? [];
-                                setDraft({
-                                  kind: "edit",
-                                  productId: row.productId,
-                                  variantId: row.variantId,
-                                  sku: row.sku,
-                                  originalName: row.productName,
-                                  name: row.productName,
-                                  originalSellingMinor: row.sellingPriceMinor ?? null,
-                                  sellingPrice:
-                                    row.sellingPriceMinor != null
-                                      ? minorToMajorInput(row.sellingPriceMinor)
-                                      : "",
-                                  originalCostMinor: row.unitCostMinor ?? null,
-                                  unitCost:
-                                    row.unitCostMinor != null
-                                      ? minorToMajorInput(row.unitCostMinor)
-                                      : "",
-                                  currentCategoryIds,
-                                  categoryId: currentCategoryIds[0] ?? "",
-                                });
-                              }}
+                              className="row-menu__scrim"
+                              aria-hidden="true"
+                              tabIndex={-1}
+                              onClick={() => setMenuFor(null)}
+                            />
+                            <div
+                              className="row-menu"
+                              role="menu"
+                              style={{ top: menuPos.top, right: menuPos.right }}
                             >
-                              <Icons.edit />
-                              {t("inventory.editDetails")}
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="row-menu__item"
-                              onClick={() => {
-                                setMenuFor(null);
-                                setDraft({
-                                  kind: "receive",
-                                  variantId: row.variantId,
-                                  productName: row.productName,
-                                  sku: row.sku,
-                                  inventoryLocationId: row.inventoryLocationId,
-                                  quantity: "",
-                                  supplierReference: "",
-                                  note: "",
-                                });
-                              }}
-                            >
-                              <Icons.receive />
-                              {t("inventory.receive")}
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="row-menu__item"
-                              onClick={() => {
-                                setMenuFor(null);
-                                setDraft({
-                                  kind: "adjust",
-                                  variantId: row.variantId,
-                                  productName: row.productName,
-                                  sku: row.sku,
-                                  inventoryLocationId: row.inventoryLocationId,
-                                  expectedVersion: row.version,
-                                  countedQuantity: String(row.onHand),
-                                  note: "",
-                                });
-                              }}
-                            >
-                              <Icons.adjust />
-                              {t("staff.adjust")}
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="row-menu__item"
-                              disabled={transferTargets.length === 0}
-                              onClick={() => {
-                                setMenuFor(null);
-                                setDraft({
-                                  kind: "transfer",
-                                  variantId: row.variantId,
-                                  productName: row.productName,
-                                  sku: row.sku,
-                                  sourceInventoryLocationId: row.inventoryLocationId,
-                                  destinationInventoryLocationId:
-                                    transferTargets.find(
-                                      (loc) => loc.id !== row.inventoryLocationId,
-                                    )?.id ?? "",
-                                  quantity: "",
-                                  note: "",
-                                });
-                              }}
-                            >
-                              <Icons.transfer />
-                              {t("inventory.transfer")}
-                            </button>
-                          </div>
-                        </>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                              {archived ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="row-menu__item"
+                                  data-testid="inventory-reactivate"
+                                  onClick={() => {
+                                    setMenuFor(null);
+                                    setStatusTarget({
+                                      action: "reactivate",
+                                      productId: row.productId,
+                                      productName: row.productName,
+                                    });
+                                  }}
+                                >
+                                  <Icons.sync />
+                                  {t("inventory.reactivate")}
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="row-menu__item"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      const currentCategoryIds =
+                                        categoryIdsByProduct.get(row.productId) ?? [];
+                                      const mainCategoryId =
+                                        mainCategoryByProduct.get(row.productId) ?? "";
+                                      setDraft({
+                                        kind: "edit",
+                                        productId: row.productId,
+                                        variantId: row.variantId,
+                                        sku: row.sku,
+                                        originalName: row.productName,
+                                        name: row.productName,
+                                        originalSellingMinor: row.sellingPriceMinor ?? null,
+                                        sellingPrice:
+                                          row.sellingPriceMinor != null
+                                            ? minorToMajorInput(row.sellingPriceMinor)
+                                            : "",
+                                        originalCostMinor: row.unitCostMinor ?? null,
+                                        unitCost:
+                                          row.unitCostMinor != null
+                                            ? minorToMajorInput(row.unitCostMinor)
+                                            : "",
+                                        currentCategoryIds,
+                                        originalCategoryId: mainCategoryId,
+                                        categoryId: mainCategoryId,
+                                      });
+                                    }}
+                                  >
+                                    <Icons.edit />
+                                    {t("inventory.editDetails")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="row-menu__item"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      setDraft({
+                                        kind: "receive",
+                                        variantId: row.variantId,
+                                        productName: row.productName,
+                                        sku: row.sku,
+                                        inventoryLocationId: row.inventoryLocationId,
+                                        quantity: "",
+                                        supplierReference: "",
+                                        note: "",
+                                      });
+                                    }}
+                                  >
+                                    <Icons.receive />
+                                    {t("inventory.receive")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="row-menu__item"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      setDraft({
+                                        kind: "adjust",
+                                        variantId: row.variantId,
+                                        productName: row.productName,
+                                        sku: row.sku,
+                                        inventoryLocationId: row.inventoryLocationId,
+                                        expectedVersion: row.version,
+                                        countedQuantity: String(row.onHand),
+                                        note: "",
+                                      });
+                                    }}
+                                  >
+                                    <Icons.adjust />
+                                    {t("staff.adjust")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="row-menu__item"
+                                    disabled={transferTargets.length === 0}
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      setDraft({
+                                        kind: "transfer",
+                                        variantId: row.variantId,
+                                        productName: row.productName,
+                                        sku: row.sku,
+                                        sourceInventoryLocationId: row.inventoryLocationId,
+                                        destinationInventoryLocationId:
+                                          transferTargets.find(
+                                            (loc) => loc.id !== row.inventoryLocationId,
+                                          )?.id ?? "",
+                                        quantity: "",
+                                        note: "",
+                                      });
+                                    }}
+                                  >
+                                    <Icons.transfer />
+                                    {t("inventory.transfer")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="row-menu__item row-menu__item--danger"
+                                    data-testid="inventory-archive"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      setStatusTarget({
+                                        action: "archive",
+                                        productId: row.productId,
+                                        productName: row.productName,
+                                      });
+                                    }}
+                                  >
+                                    <Icons.trash />
+                                    {t("inventory.archive")}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -827,7 +1121,9 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
             if (warning) toast.error(warning);
             else toast.success(t("inventory.ok.productCreated", { name: productName }));
             void loadLevels();
-            // The new product's category membership lives in the collections map, not the stock list, so
+            // Show the new product on the register's grid straight away.
+            announceCatalogChanged();
+            // The new product's category lives in the category map, not the stock list, so
             // refresh it too — otherwise a product created WITH a category shows as "Uncategorized".
             void loadCategories().catch(() => {});
           }}
@@ -841,6 +1137,31 @@ export function InventoryDesk({ client }: { client: TenantCommerceClient }) {
           priceMinor={labelRow.sellingPriceMinor}
           onClose={() => setLabelRow(null)}
         />
+      ) : null}
+
+      {thresholdDraft !== null ? (
+        <Modal
+          title={t("inventory.stock.thresholdTitle")}
+          onClose={() => setThresholdDraft(null)}
+          onSave={saveThreshold}
+          busy={busy}
+          saveLabel={t("staff.save")}
+        >
+          <p className="muted">{t("inventory.stock.thresholdHelp")}</p>
+          <label className="field">
+            {t("inventory.stock.thresholdLabel")}
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={1000}
+              step={1}
+              value={thresholdDraft}
+              onChange={(event) => setThresholdDraft(event.target.value)}
+              data-testid="low-stock-threshold-input"
+            />
+          </label>
+        </Modal>
       ) : null}
 
       {draft ? (

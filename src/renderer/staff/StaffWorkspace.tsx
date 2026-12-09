@@ -39,10 +39,20 @@ export function StaffWorkspace({
         </nav>
       </div>
       {tab === "attendance" ? (
-        <StaffAttendance client={client} currency={currency} branchId={branchId} />
+        <StaffAttendance
+          client={client}
+          currency={currency}
+          branchId={branchId}
+          rosterBridge={rosterBridge}
+        />
       ) : (
         <main className="staff-shell">
-          <PosUsersManager client={client} rosterBridge={rosterBridge} operator={operator} />
+          <PosUsersManager
+            client={client}
+            currency={currency}
+            rosterBridge={rosterBridge}
+            operator={operator}
+          />
         </main>
       )}
     </>

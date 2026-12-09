@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { formatDateTime } from "../format";
 import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
+import { useLiveRefresh } from "../shell/useLiveRefresh";
 import { useModalA11y } from "../shell/useModalA11y";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -24,16 +25,36 @@ import { announceOnlineOrdersChanged } from "./online-orders-events";
 
 export type OnlineOrdersClient = Pick<
   TenantCommerceClient,
-  "listOrders" | "getOrder" | "fulfillOrder" | "cancelOrder" | "collectOrderPayment"
+  | "listOrders"
+  | "getOrder"
+  | "confirmOrder"
+  | "fulfillOrder"
+  | "cancelOrder"
+  | "collectOrderPayment"
 >;
 
-export type OnlineOrderView = "toFulfil" | "toCollect" | "fulfilled" | "cancelled" | "all";
+export type OnlineOrderView =
+  "toConfirm" | "toFulfil" | "toCollect" | "fulfilled" | "cancelled" | "all";
 type FulfillmentStatus = OrderDetailResponse["fulfillmentProgress"]["status"];
 type PaymentStatus = NonNullable<OrderSummary["paymentStatus"]>;
 
 /** A payment still waiting for the courier's cash (or an authorization still to settle). */
 export function awaitingPayment(payment: PaymentStatus | null | undefined): boolean {
   return payment === "pending" || payment === "authorized";
+}
+/**
+ * A new website order still has to be confirmed with the customer before anything is packed (SDK 0.66).
+ * `undefined` means an older server without confirmation: treat the order as confirmed.
+ */
+export function awaitingConfirmation(
+  order: Pick<OrderSummary, "status" | "confirmedAt">,
+  fulfillment: FulfillmentStatus | null,
+): boolean {
+  return (
+    order.status === "placed" &&
+    order.confirmedAt === null &&
+    (fulfillment === null || fulfillment === "unfulfilled")
+  );
 }
 type DetailState = OrderDetailResponse | "error";
 
@@ -63,11 +84,12 @@ export async function loadOnlineOrders(
  * staff record the cash; an unknown payment status (older server) counts as complete.
  */
 export function orderView(
-  order: Pick<OrderSummary, "status">,
+  order: Pick<OrderSummary, "status" | "confirmedAt">,
   fulfillment: FulfillmentStatus | null,
   payment: PaymentStatus | null = null,
 ): Exclude<OnlineOrderView, "all"> {
   if (order.status === "cancelled") return "cancelled";
+  if (awaitingConfirmation(order, fulfillment)) return "toConfirm";
   if (fulfillment !== "fulfilled") return "toFulfil";
   return awaitingPayment(payment) ? "toCollect" : "fulfilled";
 }
@@ -94,12 +116,15 @@ const DETAIL_CONCURRENCY = 4;
 // shows the same order data read-only; the API authorizes every action independently.
 export function OnlineOrdersPanel({
   client,
+  canConfirm = false,
   canFulfill,
   canCancel,
   canCollect = false,
   storeName = "",
 }: {
   client: OnlineOrdersClient;
+  /** May record that the customer confirmed the order (orders.fulfill; SDK 0.66). */
+  canConfirm?: boolean;
   canFulfill: boolean;
   canCancel: boolean;
   /** May mark a shipped cash-on-delivery order delivered + collected (SDK 0.54). */
@@ -111,47 +136,56 @@ export function OnlineOrdersPanel({
   const [orders, setOrders] = useState<OrderSummary[] | null>(null);
   const [details, setDetails] = useState<ReadonlyMap<string, DetailState>>(new Map());
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<OnlineOrderView>("toFulfil");
+  const [chosenView, setView] = useState<OnlineOrderView | null>(null);
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const generation = useRef(0);
 
-  const load = useCallback(async () => {
-    const run = ++generation.current;
-    setError(null);
-    setOrders(null);
-    setDetails(new Map());
-    let list: OrderSummary[];
-    try {
-      list = await loadOnlineOrders(client);
-    } catch (err) {
-      if (run === generation.current) setError(describeWebsiteError(err, t));
-      return;
-    }
-    if (run !== generation.current) return;
-    setOrders(list);
-    // The list carries fulfilment status and contact (SDK 0.51), so only orders still to ship need their
-    // detail up front (lines to pick, address). Shipped and cancelled orders load on demand when opened.
-    // An older server without `fulfillmentStatus` falls back to reading every open order.
-    const queue = list
-      .filter((order) => order.status === "placed" && order.fulfillmentStatus !== "fulfilled")
-      .map((order) => order.id);
-    const worker = async () => {
-      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-        let result: DetailState;
-        try {
-          result = await client.getOrder(id);
-        } catch {
-          result = "error";
-        }
-        if (run !== generation.current) return;
-        const settled = result;
-        const key = id;
-        setDetails((current) => new Map(current).set(key, settled));
+  const load = useCallback(
+    async (base: readonly OrderSummary[] | null = null) => {
+      // With `base` (what is on screen) this is a quiet reread: nothing blanks, and an order staff changed
+      // meanwhile wins over the older answer.
+      const quiet = base !== null;
+      const run = ++generation.current;
+      if (!quiet) {
+        setError(null);
+        setOrders(null);
+        setDetails(new Map());
       }
-    };
-    await Promise.all(Array.from({ length: DETAIL_CONCURRENCY }, worker));
-  }, [client, t]);
+      let list: OrderSummary[];
+      try {
+        list = await loadOnlineOrders(client);
+      } catch (err) {
+        if (run === generation.current && !quiet) setError(describeWebsiteError(err, t));
+        return;
+      }
+      if (run !== generation.current) return;
+      setOrders((current) => (quiet && current !== base ? current : list));
+      // The list carries fulfilment status and contact (SDK 0.51), so only orders still to ship need their
+      // detail up front (lines to pick, address). Shipped and cancelled orders load on demand when opened.
+      // An older server without `fulfillmentStatus` falls back to reading every open order.
+      const queue = list
+        .filter((order) => order.status === "placed" && order.fulfillmentStatus !== "fulfilled")
+        .map((order) => order.id);
+      const worker = async () => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+          let result: DetailState;
+          try {
+            result = await client.getOrder(id);
+          } catch {
+            result = "error";
+          }
+          if (run !== generation.current) return;
+          if (quiet && result === "error") continue;
+          const settled = result;
+          const key = id;
+          setDetails((current) => new Map(current).set(key, settled));
+        }
+      };
+      await Promise.all(Array.from({ length: DETAIL_CONCURRENCY }, worker));
+    },
+    [client, t],
+  );
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading transition for an external read
@@ -162,6 +196,9 @@ export function OnlineOrdersPanel({
       generation.current++;
     };
   }, [load]);
+  useLiveRefresh(() => {
+    if (orders) void load(orders);
+  });
 
   const fulfillmentOf = useCallback(
     (id: string): FulfillmentStatus | null => {
@@ -185,6 +222,7 @@ export function OnlineOrdersPanel({
 
   const counts = useMemo(() => {
     const result: Record<OnlineOrderView, number> = {
+      toConfirm: 0,
       toFulfil: 0,
       toCollect: 0,
       fulfilled: 0,
@@ -196,6 +234,9 @@ export function OnlineOrdersPanel({
     }
     return result;
   }, [orders, fulfillmentOf, paymentOf]);
+
+  // Until staff pick a tab, show the first queue with work in it: confirm first, then ship.
+  const view: OnlineOrderView = chosenView ?? (counts.toConfirm > 0 ? "toConfirm" : "toFulfil");
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -221,7 +262,9 @@ export function OnlineOrdersPanel({
       ].some((value) => value?.toLowerCase().includes(needle));
     });
     // The work queues are first-in first-out; the other views read newest first (the API order).
-    return view === "toFulfil" || view === "toCollect" ? [...rows].reverse() : rows;
+    return view === "toConfirm" || view === "toFulfil" || view === "toCollect"
+      ? [...rows].reverse()
+      : rows;
   }, [orders, details, view, query, fulfillmentOf, paymentOf]);
 
   const onChanged = (detail: OrderDetailResponse) => {
@@ -233,6 +276,7 @@ export function OnlineOrdersPanel({
             ? {
                 ...order,
                 status: detail.header.status,
+                confirmedAt: detail.header.confirmedAt,
                 fulfillmentStatus: detail.fulfillmentProgress.status,
                 ...(detail.commerce?.payment
                   ? { paymentStatus: detail.commerce.payment.status }
@@ -243,7 +287,14 @@ export function OnlineOrdersPanel({
     );
   };
 
-  const views: OnlineOrderView[] = ["toFulfil", "toCollect", "fulfilled", "cancelled", "all"];
+  const views: OnlineOrderView[] = [
+    "toConfirm",
+    "toFulfil",
+    "toCollect",
+    "fulfilled",
+    "cancelled",
+    "all",
+  ];
 
   return (
     <>
@@ -253,7 +304,7 @@ export function OnlineOrdersPanel({
             {t("website.orders.refresh")}
           </button>
         </PanelHead>
-        {!canFulfill && !canCancel && !canCollect ? (
+        {!canConfirm && !canFulfill && !canCancel && !canCollect ? (
           <p className="notice website-inline-notice" role="status">
             {t("website.orders.readOnly")}
           </p>
@@ -274,7 +325,7 @@ export function OnlineOrdersPanel({
             ))}
           </nav>
           <input
-            className="input website-search"
+            className="search-input website-search"
             type="search"
             aria-label={t("website.orders.search")}
             placeholder={t("website.orders.search")}
@@ -325,7 +376,7 @@ export function OnlineOrdersPanel({
                       onClick={() => setOpenId(order.id)}
                     >
                       <td>
-                        <strong>#{order.orderNumber}</strong>
+                        <strong>{order.orderNumber}</strong>
                       </td>
                       <td className="muted">{formatDateTime(order.placedAt, locale)}</td>
                       <td>
@@ -349,6 +400,7 @@ export function OnlineOrdersPanel({
                       <td>
                         <StatusPill
                           status={order.status}
+                          toConfirm={awaitingConfirmation(order, fulfillmentOf(order.id))}
                           fulfillment={fulfillmentOf(order.id)}
                           payment={paymentOf(order.id)}
                           detailFailed={detail === "error"}
@@ -388,6 +440,7 @@ export function OnlineOrdersPanel({
             const detail = details.get(openId);
             return detail && detail !== "error" ? detail : null;
           })()}
+          canConfirm={canConfirm}
           canFulfill={canFulfill}
           canCancel={canCancel}
           canCollect={canCollect}
@@ -402,12 +455,14 @@ export function OnlineOrdersPanel({
 
 function StatusPill({
   status,
+  toConfirm = false,
   fulfillment,
   payment = null,
   detailFailed = false,
   pending = false,
 }: {
   status: OrderSummary["status"];
+  toConfirm?: boolean;
   fulfillment: FulfillmentStatus | null;
   payment?: PaymentStatus | null;
   detailFailed?: boolean;
@@ -416,6 +471,9 @@ function StatusPill({
   const { t } = useI18n();
   if (status === "cancelled") {
     return <span className="pill pill--bad">{t("website.orders.state.cancelled")}</span>;
+  }
+  if (toConfirm) {
+    return <span className="pill pill--warn">{t("website.orders.state.toConfirm")}</span>;
   }
   if (fulfillment === null) {
     return (
@@ -447,6 +505,7 @@ function OnlineOrderDialog({
   client,
   orderId,
   initial,
+  canConfirm,
   canFulfill,
   canCancel,
   canCollect,
@@ -458,6 +517,7 @@ function OnlineOrderDialog({
   storeName: string;
   orderId: string;
   initial: OrderDetailResponse | null;
+  canConfirm: boolean;
   canFulfill: boolean;
   canCancel: boolean;
   canCollect: boolean;
@@ -526,7 +586,10 @@ function OnlineOrderDialog({
   }, [remaining, ship]);
 
   const placed = detail?.header.status === "placed";
-  const canShipNow = Boolean(placed && canFulfill && remaining.size > 0);
+  const toConfirm = detail
+    ? awaitingConfirmation(detail.header, detail.fulfillmentProgress.status)
+    : false;
+  const canShipNow = Boolean(placed && !toConfirm && canFulfill && remaining.size > 0);
   const canCancelNow = Boolean(
     placed && canCancel && detail?.fulfillmentProgress.status === "unfulfilled",
   );
@@ -551,15 +614,17 @@ function OnlineOrderDialog({
     try {
       const idempotencyKey = intentKey.current ?? crypto.randomUUID();
       const next =
-        kind === "fulfil"
-          ? await client.fulfillOrder({ orderId, idempotencyKey, lines: shipLines.lines })
-          : kind === "collect"
-            ? await client.collectOrderPayment({ orderId, idempotencyKey })
-            : await client.cancelOrder({
-                orderId,
-                idempotencyKey,
-                ...(reason.trim() ? { reason: reason.trim() } : {}),
-              });
+        kind === "confirm"
+          ? await client.confirmOrder({ orderId, idempotencyKey })
+          : kind === "fulfil"
+            ? await client.fulfillOrder({ orderId, idempotencyKey, lines: shipLines.lines })
+            : kind === "collect"
+              ? await client.collectOrderPayment({ orderId, idempotencyKey })
+              : await client.cancelOrder({
+                  orderId,
+                  idempotencyKey,
+                  ...(reason.trim() ? { reason: reason.trim() } : {}),
+                });
       intentKey.current = null;
       setDetail(next);
       setShip(shipDefaults(next));
@@ -568,20 +633,22 @@ function OnlineOrderDialog({
       onChanged(next);
       announceOnlineOrdersChanged();
       toast.success(
-        kind === "fulfil"
-          ? next.fulfillmentProgress.status === "fulfilled"
-            ? t("website.orders.fulfilledToast", { number: next.header.orderNumber })
-            : t("website.orders.partialToast", { number: next.header.orderNumber })
-          : kind === "collect"
-            ? t("website.orders.collectedToast", {
-                number: next.header.orderNumber,
-                amount: formatMoney(
-                  next.commerce?.payment?.amountMinor ?? next.header.totalMinor,
-                  next.header.currency,
-                  locale,
-                ),
-              })
-            : t("website.orders.cancelledToast", { number: next.header.orderNumber }),
+        kind === "confirm"
+          ? t("website.orders.confirmedToast", { number: next.header.orderNumber })
+          : kind === "fulfil"
+            ? next.fulfillmentProgress.status === "fulfilled"
+              ? t("website.orders.fulfilledToast", { number: next.header.orderNumber })
+              : t("website.orders.partialToast", { number: next.header.orderNumber })
+            : kind === "collect"
+              ? t("website.orders.collectedToast", {
+                  number: next.header.orderNumber,
+                  amount: formatMoney(
+                    next.commerce?.payment?.amountMinor ?? next.header.totalMinor,
+                    next.header.currency,
+                    locale,
+                  ),
+                })
+              : t("website.orders.cancelledToast", { number: next.header.orderNumber }),
       );
     } catch (err) {
       toast.error(describeWebsiteError(err, t));
@@ -636,6 +703,7 @@ function OnlineOrderDialog({
               <div className="website-promo-headline website-order-headline">
                 <StatusPill
                   status={detail.header.status}
+                  toConfirm={toConfirm}
                   fulfillment={detail.fulfillmentProgress.status}
                   payment={payment?.status ?? null}
                 />
@@ -653,6 +721,24 @@ function OnlineOrderDialog({
                       detail.commerce.deliveryFeeMinor === 0
                         ? t("website.orders.deliveryFree")
                         : money(detail.commerce.deliveryFeeMinor),
+                  })}
+                </p>
+              ) : null}
+
+              {toConfirm ? (
+                <p
+                  className="notice website-inline-notice"
+                  role="status"
+                  data-testid="website-order-to-confirm"
+                >
+                  {t(
+                    canConfirm ? "website.orders.toConfirmHint" : "website.orders.noConfirmAccess",
+                  )}
+                </p>
+              ) : detail.header.confirmedAt ? (
+                <p className="muted" data-testid="website-order-confirmed-at">
+                  {t("website.orders.confirmedOn", {
+                    date: formatDateTime(detail.header.confirmedAt, locale),
                   })}
                 </p>
               ) : null}
@@ -824,7 +910,7 @@ function OnlineOrderDialog({
                   {t("website.orders.qtyInvalid")}
                 </p>
               ) : null}
-              {placed && remaining.size > 0 && !canFulfill ? (
+              {placed && !toConfirm && remaining.size > 0 && !canFulfill ? (
                 <p className="notice website-inline-notice" role="status">
                   {t("website.orders.noFulfilAccess")}
                 </p>
@@ -851,6 +937,19 @@ function OnlineOrderDialog({
             <button className="button button--quiet" onClick={onClose} disabled={busy}>
               {t("website.orders.close")}
             </button>
+            {toConfirm && canConfirm ? (
+              <button
+                className="button"
+                data-testid="website-order-confirm"
+                disabled={busy}
+                onClick={() => {
+                  intentKey.current ??= crypto.randomUUID();
+                  void run("confirm");
+                }}
+              >
+                {t("website.orders.confirm")}
+              </button>
+            ) : null}
             {canCollectNow ? (
               <button
                 className="button"
@@ -934,7 +1033,7 @@ function OnlineOrderDialog({
   );
 }
 
-type Action = "fulfil" | "cancel" | "collect";
+type Action = "confirm" | "fulfil" | "cancel" | "collect";
 
 function shipDefaults(detail: OrderDetailResponse): Record<number, string> {
   return Object.fromEntries(

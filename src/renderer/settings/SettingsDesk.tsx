@@ -9,6 +9,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
 import { currencySymbol, minorToMajorInput, parseMajorToMinor } from "../money";
+import type { ReceiptIdentity } from "../pos/receipt-identity";
+import { ReceiptPage } from "../receipt/ReceiptPage";
 import { useI18n } from "../shell/i18n";
 import { PALETTE_LIST } from "../shell/palettes";
 import { Select } from "../shell/Select";
@@ -16,18 +18,30 @@ import { SkeletonLines, SkeletonTable } from "../shell/Skeleton";
 import { useTheme } from "../shell/theme";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
+import { MyAccountPanel } from "./MyAccountPanel";
 import { OverridePasswordPanel } from "./OverridePasswordPanel";
 import { PosUsersManager } from "./PosUsersManager";
 import type { PosAuthBridge, PosUser } from "../../shared/pos-auth";
 
-type Tab = "business" | "branches" | "registers" | "returns" | "override" | "appearance" | "team";
+type Tab =
+  | "business"
+  | "branches"
+  | "registers"
+  | "receipt"
+  | "returns"
+  | "override"
+  | "appearance"
+  | "account"
+  | "team";
 
 const TABS: readonly { id: Tab; labelKey: string }[] = [
   { id: "business", labelKey: "settings.tab.business" },
   { id: "branches", labelKey: "settings.tab.branches" },
   { id: "registers", labelKey: "settings.tab.registers" },
+  { id: "receipt", labelKey: "settings.tab.receipt" },
   { id: "returns", labelKey: "settings.tab.returns" },
   { id: "override", labelKey: "overridePassword.title" },
+  { id: "account", labelKey: "myAccount.tab" },
   { id: "appearance", labelKey: "settings.tab.appearance" },
 ];
 
@@ -38,11 +52,17 @@ export function SettingsDesk({
   currency,
   posAuthBridge,
   operator,
+  identity = null,
+  onBusinessSaved,
 }: {
   client: TenantCommerceClient;
   currency: string;
   posAuthBridge?: PosAuthBridge;
   operator?: PosUser | null;
+  /** This till's receipt heading, for the receipt preview. */
+  identity?: ReceiptIdentity | null;
+  /** The business was saved here: the till refreshes what it prints. */
+  onBusinessSaved?: () => void;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("business");
@@ -80,12 +100,21 @@ export function SettingsDesk({
         <BranchesTab client={client} />
       ) : activeTab === "registers" ? (
         <RegistersTab client={client} />
+      ) : activeTab === "receipt" ? (
+        <ReceiptPage client={client} identity={identity} onSaved={onBusinessSaved} />
       ) : activeTab === "returns" ? (
         <ReturnsTab client={client} currency={currency} />
       ) : activeTab === "override" ? (
         <OverridePasswordPanel client={client} />
+      ) : activeTab === "account" ? (
+        <MyAccountPanel client={client} operator={operator ?? null} />
       ) : activeTab === "team" ? (
-        <PosUsersManager client={client} rosterBridge={posAuthBridge} operator={operator ?? null} />
+        <PosUsersManager
+          client={client}
+          currency={currency}
+          rosterBridge={posAuthBridge}
+          operator={operator ?? null}
+        />
       ) : (
         <AppearanceTab />
       )}
@@ -106,6 +135,7 @@ interface BusinessDraft {
   defaultTimezone: string;
   countryCode: string;
   defaultCurrency: string;
+  lowStockThreshold: string;
 }
 
 function toBusinessDraft(settings: BusinessSettings): BusinessDraft {
@@ -118,6 +148,7 @@ function toBusinessDraft(settings: BusinessSettings): BusinessDraft {
     defaultTimezone: settings.defaultTimezone,
     countryCode: settings.countryCode ?? "",
     defaultCurrency: settings.defaultCurrency,
+    lowStockThreshold: String(settings.lowStockThreshold),
   };
 }
 
@@ -172,6 +203,15 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
       toast.error(t("settings.err.defaultCurrency"));
       return;
     }
+    const lowStockThreshold = Number(draft.lowStockThreshold.trim());
+    if (
+      !/^\d+$/.test(draft.lowStockThreshold.trim()) ||
+      lowStockThreshold < 1 ||
+      lowStockThreshold > 1000
+    ) {
+      toast.error(t("settings.err.lowStockThreshold"));
+      return;
+    }
     setBusy(true);
     try {
       // The request schema is strict; send the full editable set so a cleared optional becomes null.
@@ -185,6 +225,7 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         defaultTimezone: draft.defaultTimezone.trim(),
         countryCode: blankToNull(draft.countryCode),
         defaultCurrency: draft.defaultCurrency.trim().toUpperCase(),
+        lowStockThreshold,
       });
       setSettings(result);
       setDraft(toBusinessDraft(result));
@@ -234,6 +275,18 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
             <input
               value={draft.taxIdentifier}
               onChange={(event) => update({ taxIdentifier: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            {t("settings.lowStockThreshold")}
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={1000}
+              step={1}
+              value={draft.lowStockThreshold}
+              onChange={(event) => update({ lowStockThreshold: event.target.value })}
             />
           </label>
           <label className="field">
@@ -297,20 +350,18 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         </div>
         <div className="staff-stats">
           <div className="staff-stat">
-            <span>{t("settings.slug")}</span>
-            <strong>{settings.slug}</strong>
-          </div>
-          <div className="staff-stat">
             <span>{t("orders.statusLabel")}</span>
-            <strong>{settings.status}</strong>
-          </div>
-          <div className="staff-stat">
-            <span>{t("settings.onboarding")}</span>
-            <strong>{settings.onboardingState}</strong>
+            <strong>{recordStatusLabel(settings.status, t)}</strong>
           </div>
           <div className="staff-stat">
             <span>{t("settings.defaultLocale")}</span>
-            <strong>{settings.defaultLocale}</strong>
+            <strong>
+              {settings.defaultLocale.toLowerCase().startsWith("ar")
+                ? t("settings.lang.ar")
+                : settings.defaultLocale.toLowerCase().startsWith("en")
+                  ? t("settings.lang.en")
+                  : settings.defaultLocale}
+            </strong>
           </div>
         </div>
         <p className="staff-empty">{t("settings.platformManaged")}</p>
@@ -471,75 +522,110 @@ export function ReturnsTab({
         <div className="staff-card__head">
           <h2>{t("settings.returnPolicy")}</h2>
         </div>
-        <div className="settings-grid">
-          <label className="field settings-check">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              disabled={readOnly}
-              onChange={(event) => update({ enabled: event.target.checked })}
-            />
-            {t("settings.allowReturns")}
-          </label>
-          <label className="field">
-            {t("settings.returnWindow")}
-            <input
-              inputMode="numeric"
-              value={draft.windowDays}
-              placeholder={t("settings.noLimit")}
-              disabled={readOnly || !draft.enabled}
-              onChange={(event) => update({ windowDays: event.target.value })}
-            />
-            <span className="muted">{t("settings.returnWindowHint")}</span>
-          </label>
-          <label className="field settings-check">
-            <input
-              type="checkbox"
-              checked={draft.manualRefundsEnabled}
-              disabled={readOnly}
-              onChange={(event) => update({ manualRefundsEnabled: event.target.checked })}
-            />
-            {t("settings.allowManualRefunds")}
-          </label>
-          <label className="field">
-            {t("settings.manualRefundCap", { sym: currencySymbol(currency, locale) })}
-            <input
-              inputMode="decimal"
-              value={draft.maxManualRefund}
-              placeholder={t("settings.noCap")}
-              disabled={readOnly || !draft.manualRefundsEnabled}
-              onChange={(event) => update({ maxManualRefund: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            {t("settings.offlineRefundBudget", { sym: currencySymbol(currency, locale) })}
-            <input
-              inputMode="decimal"
-              value={draft.offlineRefundBudget}
-              placeholder={t("settings.offlineReturnsOff")}
-              disabled={readOnly || !draft.enabled}
-              data-testid="settings-offline-refund-budget"
-              onChange={(event) => update({ offlineRefundBudget: event.target.value })}
-            />
-          </label>
-          <label className="field settings-check">
-            <input
-              type="checkbox"
-              checked={draft.offlineRequiresApproval}
-              disabled={readOnly || !draft.enabled}
-              onChange={(event) => update({ offlineRequiresApproval: event.target.checked })}
-            />
-            {t("settings.offlineReturnsApproval")}
-          </label>
-          <label className="field settings-grid__wide">
-            {t("settings.allowedReasons")}
-            <input
-              value={draft.allowedReasons}
-              placeholder={t("settings.reasonsPlaceholder")}
-              disabled={readOnly}
-              onChange={(event) => update({ allowedReasons: event.target.value })}
-            />
-          </label>
+        <div className="returns-policy">
+          {/* 1 — Customer returns: the master switch, then how long and why. */}
+          <div className="returns-group">
+            <div className="returns-group__intro">
+              <h3>{t("settings.returns.groupReturns")}</h3>
+              <p className="muted">{t("settings.returns.groupReturnsHint")}</p>
+            </div>
+            <div className="returns-group__body">
+              <label className="field settings-check">
+                <input
+                  type="checkbox"
+                  checked={draft.enabled}
+                  disabled={readOnly}
+                  onChange={(event) => update({ enabled: event.target.checked })}
+                />
+                {t("settings.allowReturns")}
+              </label>
+              <div className="returns-group__fields">
+                <label className="field">
+                  {t("settings.returnWindow")}
+                  <input
+                    inputMode="numeric"
+                    value={draft.windowDays}
+                    placeholder={t("settings.noLimit")}
+                    disabled={readOnly || !draft.enabled}
+                    onChange={(event) => update({ windowDays: event.target.value })}
+                  />
+                  <span className="muted">{t("settings.returnWindowHint")}</span>
+                </label>
+                <label className="field">
+                  {t("settings.allowedReasons")}
+                  <input
+                    value={draft.allowedReasons}
+                    placeholder={t("settings.reasonsPlaceholder")}
+                    disabled={readOnly}
+                    onChange={(event) => update({ allowedReasons: event.target.value })}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* 2 — Manual refunds: switch + cap. */}
+          <div className="returns-group">
+            <div className="returns-group__intro">
+              <h3>{t("settings.returns.groupManual")}</h3>
+              <p className="muted">{t("settings.returns.groupManualHint")}</p>
+            </div>
+            <div className="returns-group__body">
+              <label className="field settings-check">
+                <input
+                  type="checkbox"
+                  checked={draft.manualRefundsEnabled}
+                  disabled={readOnly}
+                  onChange={(event) => update({ manualRefundsEnabled: event.target.checked })}
+                />
+                {t("settings.allowManualRefunds")}
+              </label>
+              <div className="returns-group__fields">
+                <label className="field">
+                  {t("settings.manualRefundCap", { sym: currencySymbol(currency, locale) })}
+                  <input
+                    inputMode="decimal"
+                    value={draft.maxManualRefund}
+                    placeholder={t("settings.noCap")}
+                    disabled={readOnly || !draft.manualRefundsEnabled}
+                    onChange={(event) => update({ maxManualRefund: event.target.value })}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* 3 — Offline returns at the till: per-return limit + admin approval. */}
+          <div className="returns-group">
+            <div className="returns-group__intro">
+              <h3>{t("settings.returns.groupOffline")}</h3>
+              <p className="muted">{t("settings.returns.groupOfflineHint")}</p>
+            </div>
+            <div className="returns-group__body">
+              <div className="returns-group__fields">
+                <label className="field">
+                  {t("settings.offlineRefundBudget", { sym: currencySymbol(currency, locale) })}
+                  <input
+                    inputMode="decimal"
+                    value={draft.offlineRefundBudget}
+                    placeholder={t("settings.offlineReturnsOff")}
+                    disabled={readOnly || !draft.enabled}
+                    data-testid="settings-offline-refund-budget"
+                    onChange={(event) => update({ offlineRefundBudget: event.target.value })}
+                  />
+                </label>
+              </div>
+              <label className="field settings-check">
+                <input
+                  type="checkbox"
+                  checked={draft.offlineRequiresApproval}
+                  disabled={readOnly || !draft.enabled}
+                  onChange={(event) => update({ offlineRequiresApproval: event.target.checked })}
+                />
+                {t("settings.offlineReturnsApproval")}
+              </label>
+            </div>
+          </div>
         </div>
         {readOnly ? null : (
           <div className="staff-modal__actions">
@@ -570,7 +656,6 @@ interface BranchDraft {
   status: LifecycleStatus;
   isFulfillmentEnabled: boolean;
   isClickAndCollectEnabled: boolean;
-  receiptFooter: string;
   addressLine1: string;
   addressLine2: string;
   city: string;
@@ -588,7 +673,6 @@ function toBranchDraft(branch: Branch): BranchDraft {
     status: branch.status,
     isFulfillmentEnabled: branch.isFulfillmentEnabled,
     isClickAndCollectEnabled: branch.isClickAndCollectEnabled,
-    receiptFooter: branch.receiptFooter ?? "",
     addressLine1: branch.addressLine1 ?? "",
     addressLine2: branch.addressLine2 ?? "",
     city: branch.city ?? "",
@@ -653,7 +737,6 @@ function BranchesTab({ client }: { client: TenantCommerceClient }) {
         status: draft.status,
         isFulfillmentEnabled: draft.isFulfillmentEnabled,
         isClickAndCollectEnabled: draft.isClickAndCollectEnabled,
-        receiptFooter: blankToNull(draft.receiptFooter),
         addressLine1: blankToNull(draft.addressLine1),
         addressLine2: blankToNull(draft.addressLine2),
         city: blankToNull(draft.city),
@@ -708,7 +791,7 @@ function BranchesTab({ client }: { client: TenantCommerceClient }) {
                     <strong>{branch.displayName}</strong>
                     <small>{t("settings.code", { code: branch.code })}</small>
                   </td>
-                  <td>{branch.status}</td>
+                  <td>{recordStatusLabel(branch.status, t)}</td>
                   <td className="muted">
                     {branch.isFulfillmentEnabled ? t("settings.ships") : "—"}
                     {branch.isClickAndCollectEnabled ? ` · ${t("settings.clickCollect")}` : ""}
@@ -780,13 +863,6 @@ function BranchesTab({ client }: { client: TenantCommerceClient }) {
                 onChange={(event) => update({ isClickAndCollectEnabled: event.target.checked })}
               />
               {t("settings.clickCollect")}
-            </label>
-            <label className="field settings-grid__wide">
-              {t("settings.receiptFooter")}
-              <input
-                value={draft.receiptFooter}
-                onChange={(event) => update({ receiptFooter: event.target.value })}
-              />
             </label>
             <label className="field">
               {t("settings.addressLine1")}
@@ -974,7 +1050,7 @@ function RegistersTab({ client }: { client: TenantCommerceClient }) {
                   </td>
                   <td>{branchNames.get(register.branchId) ?? "—"}</td>
                   <td className="muted">{register.sellingCurrency}</td>
-                  <td>{register.status}</td>
+                  <td>{recordStatusLabel(register.status, t)}</td>
                   <td className="end">
                     <button className="link" disabled={busy} onClick={() => open(register)}>
                       {t("staff.edit")}
@@ -1154,4 +1230,21 @@ function Modal({
       </div>
     </div>
   );
+}
+
+// Record status codes ("active", "archived", …) in plain words.
+function recordStatusLabel(status: string, t: (key: string) => string): string {
+  switch (status) {
+    case "active":
+      return t("settings.status.active");
+    case "inactive":
+    case "disabled":
+      return t("settings.status.inactive");
+    case "suspended":
+      return t("settings.status.suspended");
+    case "archived":
+      return t("settings.archived");
+    default:
+      return t("settings.status.other");
+  }
 }

@@ -43,6 +43,7 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.orders.search": "Search order #, customer, phone or city",
   "website.orders.refresh": "Refresh",
   "website.orders.views": "Order views",
+  "website.orders.view.toConfirm": "To confirm",
   "website.orders.view.toFulfil": "To fulfil",
   "website.orders.view.toCollect": "Out for delivery",
   "website.orders.view.fulfilled": "Completed",
@@ -51,7 +52,8 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.orders.loading": "Loading online orders…",
   "website.orders.loadingOne": "Loading order…",
   "website.orders.noMatch": "No orders match your search.",
-  "website.orders.empty.toFulfil": "Nothing to fulfil. New website orders will appear here.",
+  "website.orders.empty.toConfirm": "Nothing to confirm. New website orders will appear here.",
+  "website.orders.empty.toFulfil": "Nothing to fulfil. Confirmed orders will appear here.",
   "website.orders.empty.toCollect":
     "No orders waiting for delivery. Shipped cash-on-delivery orders wait here until the cash is collected.",
   "website.orders.empty.fulfilled": "No completed online orders yet.",
@@ -67,13 +69,21 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.orders.close": "Close",
   "website.orders.state.checking": "Checking…",
   "website.orders.state.unknown": "Unknown",
+  "website.orders.state.toConfirm": "To confirm",
   "website.orders.state.unfulfilled": "To fulfil",
   "website.orders.state.partially_fulfilled": "Partly shipped",
   "website.orders.state.fulfilled": "Fulfilled",
   "website.orders.state.outForDelivery": "Out for delivery",
   "website.orders.state.delivered": "Delivered",
   "website.orders.state.cancelled": "Cancelled",
-  "website.orders.detailTitle": "Order #{number}",
+  "website.orders.detailTitle": "Order {number}",
+  "website.orders.confirm": "Customer confirmed",
+  "website.orders.confirmedToast": "Order {number} confirmed. It is ready to pack",
+  "website.orders.confirmedOn": "Confirmed with the customer {date}",
+  "website.orders.toConfirmHint":
+    "Call or message the customer first. When they confirm, press Customer confirmed; then the items can be shipped.",
+  "website.orders.noConfirmAccess":
+    "Waiting for the customer to confirm. Your account can't record confirmations.",
   "website.orders.cancelledOn": "Cancelled {date}",
   "website.orders.codCollect": "Cash on delivery: collect {amount} when the order is delivered.",
   "website.orders.name": "Name",
@@ -118,26 +128,27 @@ export const WEBSITE_EN: Record<string, string> = {
     "Your account can't fulfil orders. Ask an owner for fulfilment access.",
   "website.orders.fulfilAll": "Mark as fulfilled",
   "website.orders.fulfilSelected": "Fulfil {count} items",
-  "website.orders.fulfilTitle": "Fulfil order #{number}?",
+  "website.orders.fulfilTitle": "Fulfil order {number}?",
   "website.orders.fulfilMessage":
     "{count} items will be recorded as shipped and taken out of stock. This can't be undone; use Returns if the customer sends something back.",
   "website.orders.fulfilConfirm": "Fulfil",
   "website.orders.cancelOrder": "Cancel order",
-  "website.orders.cancelTitle": "Cancel order #{number}?",
+  "website.orders.cancelTitle": "Cancel order {number}?",
   "website.orders.cancelMessage":
     "The order is cancelled and its held stock goes back on sale. This can't be undone.",
   "website.orders.cancelReason": "Reason (optional)",
-  "website.orders.fulfilledToast": "Order #{number} fulfilled",
-  "website.orders.partialToast": "Order #{number} partly shipped",
-  "website.orders.cancelledToast": "Order #{number} cancelled",
+  "website.orders.fulfilledToast": "Order {number} fulfilled",
+  "website.orders.partialToast": "Order {number} partly shipped",
+  "website.orders.cancelledToast": "Order {number} cancelled",
   "website.orders.collect": "Delivered · cash collected",
-  "website.orders.collectTitle": "Order #{number} delivered?",
+  "website.orders.collectTitle": "Order {number} delivered?",
   "website.orders.collectMessage":
     "Confirm the customer received the order and {amount} was collected. Their tracking page will show Delivered and the order becomes returnable. This can't be undone.",
   "website.orders.collectConfirm": "Cash collected",
-  "website.orders.collectedToast": "Order #{number} delivered — {amount} collected",
+  "website.orders.collectedToast": "Order {number} delivered — {amount} collected",
   "website.orders.noCollectAccess":
     "Your account can't record deliveries. Ask an owner for fulfilment access.",
+  "website.err.notConfirmed": "Confirm the order with the customer before shipping it.",
   "website.err.notFullyShipped": "Ship every item before marking the order delivered.",
   "website.err.notCod": "Only cash-on-delivery website orders can be marked as collected.",
   "website.err.orderShipped": "Part of this order has already shipped, so it can't be cancelled.",
@@ -287,6 +298,34 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.signups.copied": "Emails copied.",
   "website.signups.copyFailed": "Couldn't copy on this device.",
   "website.signups.download": "Download CSV",
+  "website.brand.live": "On the website",
+  "website.brand.notLiveNote":
+    "The website checks out under {brand}. Settings for this brand don't reach customers unless it becomes the website brand.",
+  "website.home.changedElsewhere":
+    "Someone else changed the home page since you opened it (from another till or the mobile app). Reload to see the latest version, then make your change again.",
+  "website.home.reloadLatest": "Reload latest",
+  "website.home.hiddenOnSite": "not on the website",
+  "website.sales.skipNote":
+    "Items priced {amount} or less keep their full price — a sale never makes an item free.",
+  "website.err.percentBelowFull": "Enter less than 100% — a sale can't make items free.",
+  "website.conflict.offerTitle": "Another offer is already running",
+  "website.conflict.offerBody":
+    "{names} already covers some of these products. Only one offer applies per order (the bigger saving). Pause the other offer, or save anyway.",
+  "website.conflict.saleTitle": "Another sale is already running",
+  "website.conflict.saleBody":
+    "{names} already covers some of these products. Each product shows only its lowest sale price.",
+  "website.conflict.saleMaybeBody":
+    "{names} may cover some of these products. Each product shows only its lowest sale price.",
+  "website.conflict.saveAnyway": "Save anyway",
+  "website.conflict.and": "and",
+  "website.conflict.more": "{count} more",
+  "website.returns.completeTitle": "Mark this return completed?",
+  "website.returns.completeMessage":
+    "This only closes request {reference}. It does not put the items back in stock or refund any money — do that from the Returns desk first.",
+  "website.signups.remove": "Remove",
+  "website.signups.removeTitle": "Remove this sign-up?",
+  "website.signups.removeMessage": "{email} will no longer be on the drop-alert list.",
+  "website.signups.removed": "{email} removed.",
   "website.card.siteText":
     "Promo bar, section titles, footer, contact details, FAQ, terms and shipping pages.",
   "website.siteText.intro":
@@ -329,6 +368,32 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.home.intro":
     "Changes go live on the website as soon as you save. Leave a field empty to use the website's default.",
   "website.home.hero": "Hero banner",
+  "website.home.layout": "Hero layout",
+  "website.home.layoutSplit": "Text + featured product",
+  "website.home.heroProduct": "Featured product",
+  "website.home.heroProductHint":
+    "The product shown next to the headline. Tick one to choose it; untick it to let the website pick a best seller.",
+  "website.home.heroProductPick": "Product",
+  "website.home.heroProductAuto":
+    "No product chosen: the website shows a best seller with a photo.",
+  "website.home.heroProductPhoto": "Photo to show",
+  "website.home.heroProductMainPhoto": "Main photo",
+  "website.home.heroProductPhotoN": "Photo {n}",
+  "website.home.heroProductImageWins":
+    "You also added a hero picture above: that picture is shown instead, still linking to this product.",
+  "website.home.heroProductLabel": "Text on the name tag",
+  "website.home.heroProductLabelHint": "Empty = the product name",
+  "website.home.heroProductShowPrice": "Show the price on the name tag",
+  "website.home.layoutSplitHint": "Headline and button beside a product (or your picture).",
+  "website.home.layoutFull": "Full-screen picture",
+  "website.home.layoutFullHint":
+    "One picture fills the first screen; headline and button on top. Leave the text empty for just the picture and button.",
+  "website.home.mobileImage": "Phone picture (optional)",
+  "website.home.mobileImageHint":
+    "A tall (portrait) picture for phones. Without it the main picture is cropped to fit.",
+  "website.home.noMobileImage": "No phone picture",
+  "website.err.heroImageRequired":
+    "The full-screen layout needs a picture. Choose one, or switch back to text + product.",
   "website.home.heroImage": "Hero image",
   "website.home.noImage": "No hero image",
   "website.home.imageSaved": "Saved image: {path}",
@@ -431,7 +496,7 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.sales.deleted": "“{name}” deleted.",
 
   "website.pub.intro":
-    "Publishing lists a product on the online store. It must be active, with an active variant and a current price. Website status is shown once you publish or unpublish in this session.",
+    "Publishing lists a product on the online store. It must be active, with an active variant and a current price. The Website column shows whether customers can see it now.",
   "website.pub.searchPlaceholder": "Name or style code",
   "website.pub.lifecycle": "Lifecycle",
   "website.pub.status.active": "Active",
@@ -440,7 +505,7 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.pub.product": "Product",
   "website.pub.styleCode": "Style code",
   "website.pub.website": "Website",
-  "website.pub.notObserved": "Not checked this session",
+  "website.pub.notObserved": "Unknown",
   "website.pub.statePublished": "Published",
   "website.pub.stateUnpublished": "Not published",
   "website.pub.publish": "Publish",
@@ -672,6 +737,7 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.orders.search": "ابحث برقم الطلب أو العميل أو الهاتف أو المدينة",
   "website.orders.refresh": "تحديث",
   "website.orders.views": "عرض الطلبات",
+  "website.orders.view.toConfirm": "بانتظار التأكيد",
   "website.orders.view.toFulfil": "بانتظار التنفيذ",
   "website.orders.view.toCollect": "قيد التوصيل",
   "website.orders.view.fulfilled": "مكتملة",
@@ -680,7 +746,8 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.orders.loading": "جارٍ تحميل الطلبات الإلكترونية…",
   "website.orders.loadingOne": "جارٍ تحميل الطلب…",
   "website.orders.noMatch": "لا توجد طلبات مطابقة للبحث.",
-  "website.orders.empty.toFulfil": "لا يوجد ما يحتاج تنفيذًا. ستظهر طلبات الموقع الجديدة هنا.",
+  "website.orders.empty.toConfirm": "لا يوجد ما يحتاج تأكيدًا. ستظهر طلبات الموقع الجديدة هنا.",
+  "website.orders.empty.toFulfil": "لا يوجد ما يحتاج تنفيذًا. ستظهر الطلبات المؤكدة هنا.",
   "website.orders.empty.toCollect":
     "لا توجد طلبات قيد التوصيل. تنتظر طلبات الدفع عند الاستلام المشحونة هنا حتى يُحصَّل المبلغ.",
   "website.orders.empty.fulfilled": "لا توجد طلبات إلكترونية مكتملة بعد.",
@@ -696,6 +763,7 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.orders.close": "إغلاق",
   "website.orders.state.checking": "جارٍ التحقق…",
   "website.orders.state.unknown": "غير معروف",
+  "website.orders.state.toConfirm": "بانتظار التأكيد",
   "website.orders.state.unfulfilled": "بانتظار التنفيذ",
   "website.orders.state.partially_fulfilled": "شُحن جزئيًا",
   "website.orders.state.fulfilled": "مُنفَّذ",
@@ -703,6 +771,12 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.orders.state.delivered": "تم التوصيل",
   "website.orders.state.cancelled": "ملغى",
   "website.orders.detailTitle": "الطلب رقم {number}",
+  "website.orders.confirm": "أكّد العميل الطلب",
+  "website.orders.confirmedToast": "تم تأكيد الطلب رقم {number} وهو جاهز للتجهيز",
+  "website.orders.confirmedOn": "أكّده العميل في {date}",
+  "website.orders.toConfirmHint":
+    "اتصل بالعميل أو راسله أولًا. عندما يؤكد، اضغط «أكّد العميل الطلب»، وبعدها يمكن شحن المنتجات.",
+  "website.orders.noConfirmAccess": "بانتظار تأكيد العميل. حسابك لا يملك صلاحية تسجيل التأكيد.",
   "website.orders.cancelledOn": "أُلغي في {date}",
   "website.orders.codCollect": "الدفع عند الاستلام: حصّل {amount} عند توصيل الطلب.",
   "website.orders.name": "الاسم",
@@ -765,6 +839,7 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.orders.collectedToast": "تم توصيل الطلب رقم {number} — تم تحصيل {amount}",
   "website.orders.noCollectAccess":
     "حسابك لا يملك صلاحية تسجيل التوصيل. اطلب صلاحية التنفيذ من المالك.",
+  "website.err.notConfirmed": "أكّد الطلب مع العميل قبل شحنه.",
   "website.err.notFullyShipped": "اشحن كل القطع قبل تسجيل توصيل الطلب.",
   "website.err.notCod": "يمكن تسجيل التحصيل لطلبات الموقع بالدفع عند الاستلام فقط.",
   "website.err.orderShipped": "تم شحن جزء من هذا الطلب، لذا لا يمكن إلغاؤه.",
@@ -908,6 +983,33 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.signups.copied": "تم نسخ الإيميلات.",
   "website.signups.copyFailed": "تعذّر النسخ على هذا الجهاز.",
   "website.signups.download": "تنزيل CSV",
+  "website.brand.live": "على الموقع",
+  "website.brand.notLiveNote":
+    "الدفع على الموقع يتم باسم {brand}. إعدادات هذه العلامة لا تصل للعملاء إلا إذا أصبحت علامة الموقع.",
+  "website.home.changedElsewhere":
+    "شخص آخر عدّل الصفحة الرئيسية منذ فتحتها (من كاشير آخر أو من تطبيق الموبايل). أعد التحميل لرؤية آخر نسخة ثم كرر تعديلك.",
+  "website.home.reloadLatest": "تحميل آخر نسخة",
+  "website.home.hiddenOnSite": "غير ظاهر على الموقع",
+  "website.sales.skipNote":
+    "المنتجات التي سعرها {amount} أو أقل تبقى بسعرها الكامل — التخفيض لا يجعل أي منتج مجانيًا.",
+  "website.err.percentBelowFull": "أدخل نسبة أقل من 100% — التخفيض لا يجعل المنتجات مجانية.",
+  "website.conflict.offerTitle": "يوجد عرض آخر مفعّل بالفعل",
+  "website.conflict.offerBody":
+    "{names} يشمل بعض هذه المنتجات. يُطبَّق عرض واحد فقط لكل طلب (الأوفر). أوقف العرض الآخر أو احفظ على أي حال.",
+  "website.conflict.saleTitle": "يوجد تخفيض آخر مفعّل بالفعل",
+  "website.conflict.saleBody": "{names} يشمل بعض هذه المنتجات. يظهر لكل منتج أقل سعر تخفيض فقط.",
+  "website.conflict.saleMaybeBody":
+    "{names} قد يشمل بعض هذه المنتجات. يظهر لكل منتج أقل سعر تخفيض فقط.",
+  "website.conflict.saveAnyway": "حفظ على أي حال",
+  "website.conflict.and": "و",
+  "website.conflict.more": "{count} آخرين",
+  "website.returns.completeTitle": "تعليم هذا الاسترجاع كمكتمل؟",
+  "website.returns.completeMessage":
+    "هذا يغلق الطلب {reference} فقط. لا يعيد المنتجات للمخزون ولا يرد أي مبلغ — نفّذ ذلك من شاشة المرتجعات أولًا.",
+  "website.signups.remove": "إزالة",
+  "website.signups.removeTitle": "إزالة هذا الاشتراك؟",
+  "website.signups.removeMessage": "{email} لن يكون ضمن قائمة تنبيهات الإصدارات.",
+  "website.signups.removed": "تمت إزالة {email}.",
   "website.card.siteText":
     "الشريط الترويجي وعناوين الأقسام والتذييل وبيانات التواصل وصفحات الأسئلة والشروط والشحن.",
   "website.siteText.intro":
@@ -950,6 +1052,30 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.home.intro":
     "تظهر التغييرات على الموقع فور الحفظ. اترك الحقل فارغًا لاستخدام القيمة الافتراضية للموقع.",
   "website.home.hero": "البانر الرئيسي",
+  "website.home.layout": "تصميم البانر",
+  "website.home.layoutSplit": "نص + منتج مميز",
+  "website.home.heroProduct": "المنتج المميز",
+  "website.home.heroProductHint":
+    "المنتج الظاهر بجانب العنوان. اختر منتجًا واحدًا، أو ألغِ الاختيار ليختار الموقع أحد الأكثر مبيعًا.",
+  "website.home.heroProductPick": "المنتج",
+  "website.home.heroProductAuto": "لم يتم اختيار منتج: سيعرض الموقع أحد الأكثر مبيعًا مع صورة.",
+  "website.home.heroProductPhoto": "الصورة المعروضة",
+  "website.home.heroProductMainPhoto": "الصورة الرئيسية",
+  "website.home.heroProductPhotoN": "صورة {n}",
+  "website.home.heroProductImageWins":
+    "أضفت أيضًا صورة للواجهة بالأعلى: ستظهر هذه الصورة بدلًا منها، مع بقاء الرابط لهذا المنتج.",
+  "website.home.heroProductLabel": "النص على بطاقة الاسم",
+  "website.home.heroProductLabelHint": "فارغ = اسم المنتج",
+  "website.home.heroProductShowPrice": "عرض السعر على بطاقة الاسم",
+  "website.home.layoutSplitHint": "العنوان والزر بجانب منتج (أو صورتك).",
+  "website.home.layoutFull": "صورة بملء الشاشة",
+  "website.home.layoutFullHint":
+    "صورة واحدة تملأ الشاشة الأولى والعنوان والزر فوقها. اترك النص فارغًا لصورة مع الزر فقط.",
+  "website.home.mobileImage": "صورة الهاتف (اختياري)",
+  "website.home.mobileImageHint": "صورة طولية للهواتف. بدونها تُقص الصورة الرئيسية لتناسب الشاشة.",
+  "website.home.noMobileImage": "لا توجد صورة للهاتف",
+  "website.err.heroImageRequired":
+    "تصميم ملء الشاشة يحتاج إلى صورة. اختر صورة أو ارجع إلى نص + منتج.",
   "website.home.heroImage": "صورة البانر",
   "website.home.noImage": "لا توجد صورة",
   "website.home.imageSaved": "الصورة المحفوظة: {path}",
@@ -1052,7 +1178,7 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.sales.deleted": "تم حذف «{name}».",
 
   "website.pub.intro":
-    "النشر يعرض المنتج في المتجر الإلكتروني. يجب أن يكون نشطًا وله نوع نشط وسعر حالي. تظهر حالة الموقع بعد النشر أو إلغائه في هذه الجلسة.",
+    "النشر يعرض المنتج في المتجر الإلكتروني. يجب أن يكون نشطًا وله نوع نشط وسعر حالي. عمود الموقع يوضح هل يراه العملاء الآن.",
   "website.pub.searchPlaceholder": "الاسم أو كود الموديل",
   "website.pub.lifecycle": "دورة الحياة",
   "website.pub.status.active": "نشط",
@@ -1061,7 +1187,7 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.pub.product": "المنتج",
   "website.pub.styleCode": "كود الموديل",
   "website.pub.website": "الموقع",
-  "website.pub.notObserved": "لم يُتحقق في هذه الجلسة",
+  "website.pub.notObserved": "غير معروف",
   "website.pub.statePublished": "منشور",
   "website.pub.stateUnpublished": "غير منشور",
   "website.pub.publish": "نشر",

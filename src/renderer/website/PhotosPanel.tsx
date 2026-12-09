@@ -1,9 +1,11 @@
 import type { ProductMediaItem, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { publicMediaUrl } from "../config";
 import { useI18n } from "../shell/i18n";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
+import { useModalA11y } from "../shell/useModalA11y";
 import { loadAllProducts, type ProductItem } from "./access";
 import { describeWebsiteError } from "./errors";
 import { uploadErrorKey, uploadImage } from "./image-upload";
@@ -82,6 +84,7 @@ export function PhotosPanel({
         <input
           aria-label={t("website.search")}
           placeholder={t("website.search")}
+          className="search-input website-search"
           value={query}
           data-testid="website-photos-search"
           onChange={(e) => setQuery(e.target.value)}
@@ -90,7 +93,7 @@ export function PhotosPanel({
           {visible.map((p) => (
             <button
               key={p.id}
-              className={`website-card${p.id === productId ? " report-tab--active" : ""}`}
+              className={`website-card${p.id === productId ? " website-card--selected" : ""}`}
               data-testid={`website-photos-product-${p.id}`}
               onClick={() => setProductId(p.id)}
             >
@@ -101,20 +104,30 @@ export function PhotosPanel({
         </div>
       </section>
       {selected ? (
-        <ProductPhotos key={selected.id} client={client} product={selected} fetchImpl={fetchImpl} />
+        <ProductPhotos
+          key={selected.id}
+          client={client}
+          product={selected}
+          fetchImpl={fetchImpl}
+          onClose={() => setProductId(null)}
+        />
       ) : null}
     </>
   );
 }
 
+// The chosen product's photos open in a dialog over the product grid (instead of a card appended
+// below it), so it's obvious where the editor went and closing it returns to the same spot.
 function ProductPhotos({
   client,
   product,
   fetchImpl,
+  onClose,
 }: {
   client: PhotosClient;
   product: ProductItem;
   fetchImpl: typeof globalThis.fetch;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -122,6 +135,11 @@ function ProductPhotos({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Don't close mid-upload/save: the result toast and refresh belong to this dialog.
+  const close = () => {
+    if (!busy) onClose();
+  };
+  const ref = useModalA11y<HTMLDivElement>(close);
 
   const load = useCallback(async () => {
     try {
@@ -167,159 +185,194 @@ function ProductPhotos({
   }
 
   return (
-    <section className="staff-card" data-testid="website-photos-list">
-      <PanelHead
-        title={product.name}
-        count={photos?.length ?? null}
-        intro={t("website.photos.orderHint")}
+    <div className="staff-modal__scrim" role="presentation" onClick={close}>
+      <div
+        className="staff-modal website-photos-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={product.name}
+        ref={ref}
+        onClick={(event) => event.stopPropagation()}
       >
-        <label className="button button--complete">
-          {busy ? t("website.saving") : t("website.photos.add")}
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/avif"
-            hidden
-            disabled={busy}
-            data-testid="website-photos-file"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              void act(async () => {
-                const saved = await uploadImage(
-                  file,
-                  (body) =>
-                    client.createProductMediaUploadIntent({ productId: product.id, ...body }),
-                  fetchImpl,
-                );
-                await client.registerProductMedia({
-                  productId: product.id,
-                  ...saved,
-                  isPrimary: (photos?.length ?? 0) === 0,
-                  idempotencyKey: newKey(),
-                });
-              }, t("website.photos.added"));
-            }}
-          />
-        </label>
-      </PanelHead>
-      {error ? (
-        <div className="notice notice--error" role="alert">
-          {error}
-        </div>
-      ) : null}
-      {photos === null ? (
-        <SkeletonLines lines={3} label={t("website.photos.loading")} />
-      ) : photos.length === 0 ? (
-        <p className="staff-empty">{t("website.photos.none")}</p>
-      ) : (
-        photos.map((photo, index) => {
-          const draft = drafts[photo.id] ?? photo.altText ?? "";
-          return (
-            <div
-              className="website-site-item"
-              key={photo.id}
-              data-testid={`website-photo-${photo.id}`}
-            >
-              <div className="button-row">
-                <strong>{t("website.photos.number", { n: index + 1 })}</strong>
-                {photo.isPrimary ? (
-                  <span className="pill pill--good">{t("website.photos.main")}</span>
-                ) : null}
-                <span className="muted">{photo.path}</span>
-              </div>
-              <label className="field">
-                {t("website.home.imageAlt")}
-                <input
-                  value={draft}
-                  disabled={busy}
-                  data-testid={`website-photo-alt-${photo.id}`}
-                  onChange={(e) => setDrafts({ ...drafts, [photo.id]: e.target.value })}
-                />
-              </label>
-              <div className="button-row">
-                {draft.trim() !== (photo.altText ?? "") ? (
-                  <button
-                    type="button"
-                    className="button button--quiet"
-                    disabled={busy}
-                    data-testid={`website-photo-alt-save-${photo.id}`}
-                    onClick={() =>
-                      void act(() =>
-                        client.updateProductMedia({
-                          productId: product.id,
-                          mediaId: photo.id,
-                          altText: draft.trim() || null,
-                          idempotencyKey: newKey(),
-                        }),
-                      )
-                    }
-                  >
-                    {t("website.img.saveAlt")}
-                  </button>
-                ) : null}
-                {!photo.isPrimary ? (
-                  <button
-                    type="button"
-                    className="button button--quiet"
-                    disabled={busy}
-                    data-testid={`website-photo-main-${photo.id}`}
-                    onClick={() =>
-                      void act(() =>
-                        client.updateProductMedia({
-                          productId: product.id,
-                          mediaId: photo.id,
-                          isPrimary: true,
-                          idempotencyKey: newKey(),
-                        }),
-                      )
-                    }
-                  >
-                    {t("website.photos.makeMain")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="button button--quiet"
-                  disabled={busy || index === 0}
-                  data-testid={`website-photo-up-${photo.id}`}
-                  onClick={() => move(index, -1)}
-                >
-                  {t("website.siteText.moveUp")}
-                </button>
-                <button
-                  type="button"
-                  className="button button--quiet"
-                  disabled={busy || index === photos.length - 1}
-                  data-testid={`website-photo-down-${photo.id}`}
-                  onClick={() => move(index, 1)}
-                >
-                  {t("website.siteText.moveDown")}
-                </button>
-                <button
-                  type="button"
-                  className="link link--danger"
-                  disabled={busy}
-                  data-testid={`website-photo-remove-${photo.id}`}
-                  onClick={() =>
-                    void act(
-                      () =>
-                        client.archiveProductMedia({
-                          productId: product.id,
-                          mediaId: photo.id,
-                          idempotencyKey: newKey(),
-                        }),
-                      t("website.photos.removed"),
-                    )
-                  }
-                >
-                  {t("website.siteText.remove")}
-                </button>
-              </div>
+        <section className="staff-card" data-testid="website-photos-list">
+          <PanelHead
+            title={product.name}
+            count={photos?.length ?? null}
+            intro={t("website.photos.orderHint")}
+          >
+            <label className="button button--complete">
+              {busy ? t("website.saving") : t("website.photos.add")}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                hidden
+                disabled={busy}
+                data-testid="website-photos-file"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  void act(async () => {
+                    const saved = await uploadImage(
+                      file,
+                      (body) =>
+                        client.createProductMediaUploadIntent({ productId: product.id, ...body }),
+                      fetchImpl,
+                    );
+                    await client.registerProductMedia({
+                      productId: product.id,
+                      ...saved,
+                      isPrimary: (photos?.length ?? 0) === 0,
+                      idempotencyKey: newKey(),
+                    });
+                  }, t("website.photos.added"));
+                }}
+              />
+            </label>
+          </PanelHead>
+          {error ? (
+            <div className="notice notice--error" role="alert">
+              {error}
             </div>
-          );
-        })
-      )}
-    </section>
+          ) : null}
+          {photos === null ? (
+            <SkeletonLines lines={3} label={t("website.photos.loading")} />
+          ) : photos.length === 0 ? (
+            <p className="staff-empty">{t("website.photos.none")}</p>
+          ) : (
+            photos.map((photo, index) => {
+              const draft = drafts[photo.id] ?? photo.altText ?? "";
+              return (
+                <div
+                  className="website-site-item"
+                  key={photo.id}
+                  data-testid={`website-photo-${photo.id}`}
+                >
+                  <div className="website-item-head">
+                    <strong>{t("website.photos.number", { n: index + 1 })}</strong>
+                    {photo.isPrimary ? (
+                      <span className="pill pill--good">{t("website.photos.main")}</span>
+                    ) : null}
+                  </div>
+                  {(() => {
+                    const src = publicMediaUrl(photo);
+                    return src ? (
+                      <img
+                        className="website-photo-thumb"
+                        src={src}
+                        alt={photo.altText ?? ""}
+                        loading="lazy"
+                        data-testid={`website-photo-thumb-${photo.id}`}
+                      />
+                    ) : (
+                      <span className="muted website-photo-path">{photo.path}</span>
+                    );
+                  })()}
+                  <label className="field">
+                    {t("website.home.imageAlt")}
+                    <input
+                      value={draft}
+                      disabled={busy}
+                      data-testid={`website-photo-alt-${photo.id}`}
+                      onChange={(e) => setDrafts({ ...drafts, [photo.id]: e.target.value })}
+                    />
+                  </label>
+                  <div className="button-row">
+                    {draft.trim() !== (photo.altText ?? "") ? (
+                      <button
+                        type="button"
+                        className="button button--quiet"
+                        disabled={busy}
+                        data-testid={`website-photo-alt-save-${photo.id}`}
+                        onClick={() =>
+                          void act(() =>
+                            client.updateProductMedia({
+                              productId: product.id,
+                              mediaId: photo.id,
+                              altText: draft.trim() || null,
+                              idempotencyKey: newKey(),
+                            }),
+                          )
+                        }
+                      >
+                        {t("website.img.saveAlt")}
+                      </button>
+                    ) : null}
+                    {!photo.isPrimary ? (
+                      <button
+                        type="button"
+                        className="button button--quiet"
+                        disabled={busy}
+                        data-testid={`website-photo-main-${photo.id}`}
+                        onClick={() =>
+                          void act(() =>
+                            client.updateProductMedia({
+                              productId: product.id,
+                              mediaId: photo.id,
+                              isPrimary: true,
+                              idempotencyKey: newKey(),
+                            }),
+                          )
+                        }
+                      >
+                        {t("website.photos.makeMain")}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="button button--quiet"
+                      disabled={busy || index === 0}
+                      data-testid={`website-photo-up-${photo.id}`}
+                      onClick={() => move(index, -1)}
+                    >
+                      {t("website.siteText.moveUp")}
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--quiet"
+                      disabled={busy || index === photos.length - 1}
+                      data-testid={`website-photo-down-${photo.id}`}
+                      onClick={() => move(index, 1)}
+                    >
+                      {t("website.siteText.moveDown")}
+                    </button>
+                    <button
+                      type="button"
+                      className="link link--danger"
+                      disabled={busy}
+                      data-testid={`website-photo-remove-${photo.id}`}
+                      onClick={() =>
+                        void act(
+                          () =>
+                            client.archiveProductMedia({
+                              productId: product.id,
+                              mediaId: photo.id,
+                              idempotencyKey: newKey(),
+                            }),
+                          t("website.photos.removed"),
+                        )
+                      }
+                    >
+                      {t("website.siteText.remove")}
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </section>
+        <div className="staff-modal__actions website-photos-dialog__actions">
+          <button
+            type="button"
+            className="button button--quiet"
+            disabled={busy}
+            data-testid="website-photos-close"
+            onClick={close}
+          >
+            {t("website.close")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

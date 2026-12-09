@@ -59,31 +59,22 @@ describe.skipIf(!url)("return screen with real API", () => {
       />,
     );
     await screen.findByText("Connected · Returns available");
-    await waitFor(() =>
-      expect(
-        (screen.getByText("Load connected orders").closest("fieldset") as HTMLFieldSetElement)
-          .disabled,
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByText("Load connected orders"));
+    // Recent sales load by themselves once connected.
     const orderButton = await screen.findByText(new RegExp(`^Order ${sale.order.orderNumber} ·`));
     await waitFor(() =>
       expect((orderButton.closest("fieldset") as HTMLFieldSetElement).disabled).toBe(false),
     );
     fireEvent.click(orderButton);
-    const line = await screen.findByLabelText(
-      `${sale.order.lines[0].productName} · ${sale.order.lines[0].sku}`,
-    );
-    await waitFor(() =>
-      expect((line.closest("fieldset") as HTMLFieldSetElement).disabled).toBe(false),
-    );
-    fireEvent.click(line);
+    const more = await screen.findByLabelText("One more of line 1");
+    await waitFor(() => expect((more as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(more);
     fireEvent.change(screen.getByLabelText("Reason for line 1"), {
       target: { value: "Runtime size check" },
     });
-    fireEvent.change(screen.getByLabelText("Disposition for line 1"), {
-      target: { value: "restock" },
-    });
+    // "Put back in stock" is on by default.
+    expect((screen.getByLabelText("Disposition for line 1") as HTMLInputElement).checked).toBe(
+      true,
+    );
     fireEvent.click(screen.getByText("Review return"));
     fireEvent(window, new Event("offline"));
     expect((screen.getByText("Confirm return") as HTMLButtonElement).disabled).toBe(true);
@@ -93,7 +84,7 @@ describe.skipIf(!url)("return screen with real API", () => {
       expect((screen.getByText("Confirm return") as HTMLButtonElement).disabled).toBe(false),
     );
     fireEvent.click(screen.getByText("Confirm return"));
-    await screen.findByText(/Refund:.*25\.00.*pending/);
+    await screen.findByText(/Refund:.*25\.00.*to hand back/);
     // The create operation stays pending until its post-acknowledgement order/eligibility refresh
     // settles, which disables the settlement controls. Wait for that to clear before recording cash.
     const referenceInput = screen.getByLabelText("Settlement reference") as HTMLInputElement;
@@ -105,7 +96,7 @@ describe.skipIf(!url)("return screen with real API", () => {
     }) as HTMLButtonElement;
     await waitFor(() => expect(settleButton.disabled).toBe(false));
     fireEvent.click(settleButton);
-    await screen.findByText(/Refund:.*25\.00.*succeeded/);
+    await screen.findByText(/Refund:.*25\.00.*handed back/);
     const returns = await client.listReturns(sale.order.id);
     expect(returns.items).toHaveLength(1);
     expect(returns.items[0].refund.status).toBe("succeeded");

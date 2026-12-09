@@ -2,6 +2,7 @@ import type { PromotionDetail, TenantCommerceClient } from "@shifted/clothing-co
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
+import { useExportSource } from "../export/ExportContext";
 import { currencySymbol, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { formatDate } from "../format";
 import { DatePicker } from "../shell/DatePicker";
@@ -237,6 +238,44 @@ export function VouchersDesk({
       : formatMoney(v.benefitAmountMinor ?? 0, v.benefitCurrency ?? currency, locale);
 
   const today = new Date().toISOString().slice(0, 10);
+
+  // Export (PDF / Excel): every voucher with its discount, limits, use and state.
+  useExportSource(() => ({
+    title: t("nav.vouchers"),
+    filename: t("nav.vouchers"),
+    sections: [
+      {
+        head: [
+          t("vouchers.codeCol"),
+          t("vouchers.discountCol"),
+          t("vouchers.minSubtotal"),
+          t("vouchers.used"),
+          t("vouchers.expires"),
+          t("export.col.status"),
+        ],
+        alignEnd: [1, 2, 3],
+        body: vouchers.map((v) => {
+          const expired = !!v.endsAt && v.endsAt.slice(0, 10) < today;
+          const exhausted =
+            v.globalRedemptionLimit != null && v.redemptionCount >= v.globalRedemptionLimit;
+          return [
+            voucherCode(v) ?? "—",
+            describe(v),
+            v.minSubtotalMinor ? formatMoney(v.minSubtotalMinor, currency, locale) : "—",
+            `${v.redemptionCount}${v.globalRedemptionLimit != null ? ` / ${v.globalRedemptionLimit}` : ""}`,
+            v.endsAt ? formatDate(v.endsAt, locale) : "—",
+            [
+              v.status === "active" ? t("vouchers.active") : t("vouchers.inactive"),
+              expired ? t("vouchers.expired") : null,
+              exhausted ? t("vouchers.exhausted") : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ];
+        }),
+      },
+    ],
+  }));
 
   return (
     <main className="staff-shell">

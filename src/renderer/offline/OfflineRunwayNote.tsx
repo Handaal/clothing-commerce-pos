@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { OfflineReadiness } from "../../shared/offline";
+import { formatDateTime } from "../format";
 import { useI18n } from "../shell/i18n";
 import { offlineRunway, runwayLabel } from "./runway";
 
@@ -14,7 +15,7 @@ export function OfflineRunwayNote({
 }: {
   readiness: Extract<OfflineReadiness, { ready: true }>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // A ticking clock kept in state so the countdown stays live without calling the impure `Date.now()`
   // during render: lazily seeded once, then advanced only from inside the interval callback.
   const [now, setNow] = useState(() => Date.now());
@@ -34,7 +35,7 @@ export function OfflineRunwayNote({
   return (
     <span
       className={`offline-runway${runway.low ? " offline-runway--low" : ""}`}
-      title={runway.validUntil}
+      title={formatDateTime(runway.validUntil, locale)}
     >
       {` · ${text}`}
     </span>

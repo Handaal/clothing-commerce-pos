@@ -185,7 +185,7 @@ describe("LocalLogin — roster", () => {
       roster: rosterBridge([], 0),
     });
     expect(await screen.findByText("No accounts on this till yet")).toBeTruthy();
-    expect(screen.getByText(/Admin app/)).toBeTruthy();
+    expect(screen.getByText(/Names appear here after a manager/)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Username" }), {
       target: { value: " Mariam " },
     });

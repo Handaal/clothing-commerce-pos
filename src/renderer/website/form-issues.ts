@@ -24,7 +24,7 @@ const REQUIRED: Record<WebsiteForm, Record<string, string>> = {
     collectionId: "website.err.saleCollection",
     productIds: "website.err.saleProducts",
   },
-  content: {},
+  content: { image: "website.err.heroImageRequired" },
 };
 
 export function issueToFieldError(form: WebsiteForm, field: string, issue: FormIssue): FieldError {
@@ -44,6 +44,8 @@ export function issueToFieldError(form: WebsiteForm, field: string, issue: FormI
       };
     case "percent_range":
       return { key: "website.err.percent" };
+    case "percent_below_full":
+      return { key: "website.err.percentBelowFull" };
     case "amount_format":
     case "amount_too_large":
       return { key: "website.err.amount" };

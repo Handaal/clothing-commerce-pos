@@ -41,8 +41,10 @@
     "@fontsource-variable/cairo": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
-    "@shifted/clothing-commerce-sdk": "file:vendor/shifted-clothing-commerce-sdk-0.54.0.tgz",
+    "@shifted/clothing-commerce-sdk": "file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz",
+    "html2canvas": "1.4.1",
     "jsbarcode": "3.12.3",
+    "jspdf": "2.5.2",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },

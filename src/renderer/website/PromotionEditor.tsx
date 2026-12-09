@@ -7,11 +7,14 @@ import type {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { DateTimeField } from "../shell/DateTimeField";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
 import { loadAllProducts, type ProductItem } from "./access";
+import { ConflictNotice } from "./ConflictNotice";
+import { findOfferConflicts, type Conflict } from "./conflicts";
 import type { FieldError } from "./content-form";
 import { describeWebsiteError } from "./errors";
 import {
@@ -29,7 +32,13 @@ import {
 
 export type PromotionEditorClient = Pick<
   TenantCommerceClient,
-  "createPromotion" | "updatePromotion" | "createPromotionCode" | "listProducts" | "getProduct"
+  | "createPromotion"
+  | "updatePromotion"
+  | "createPromotionCode"
+  | "listProducts"
+  | "getProduct"
+  | "listPromotions"
+  | "getPromotion"
 >;
 
 type Option = { value: string; label: string };
@@ -83,6 +92,8 @@ export function PromotionEditor({
   const [errors, setErrors] = useState<PromotionFormErrors>({});
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState<{ body: string; key: string } | null>(null);
+  // Other running automatic offers this one would compete with (advisory; "Save anyway" continues).
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const { brands, branches } = useMemo(() => restrictionOptions(context), [context]);
   // A code promotion needs a first code: always on create, and on edit when it has no active code.
   const needsFirstCode =
@@ -92,6 +103,7 @@ export function PromotionEditor({
   function update<K extends keyof PromotionFormState>(key: K, value: PromotionFormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
+    setConflicts([]);
   }
 
   const fieldError = (value: FieldError | undefined) =>
@@ -101,13 +113,34 @@ export function PromotionEditor({
       </span>
     ) : null;
 
-  const submit = async () => {
+  const submit = async (overlapAccepted = false) => {
     const next = validatePromotionForm(form, mode, { requireInitialCode: needsFirstCode });
     setErrors(next);
     if (Object.values(next).some(Boolean)) {
       toast.error(t("website.err.fixFields"));
       return;
     }
+    const willBeActive = promotion ? promotion.status === "active" : form.status === "active";
+    if (!overlapAccepted && willBeActive && form.activationType === "automatic") {
+      try {
+        const request = buildCreatePromotionRequest(form);
+        const found = await findOfferConflicts(client, {
+          id: promotion?.id,
+          channel: request.channel ?? null,
+          brandId: request.brandId ?? null,
+          branchId: request.branchId ?? null,
+          startsAt: request.startsAt ?? null,
+          endsAt: request.endsAt ?? null,
+          targetType: request.targetType,
+          targets: request.targets ?? [],
+        });
+        setConflicts(found);
+        if (found.length > 0) return;
+      } catch {
+        // Advisory only: a failed check never blocks the save.
+      }
+    }
+    setConflicts([]);
     const body = JSON.stringify(form);
     const idempotencyKey = attempt?.body === body ? attempt.key : crypto.randomUUID();
     setAttempt({ body, key: idempotencyKey });
@@ -422,30 +455,37 @@ export function PromotionEditor({
         </Section>
 
         <Section title={t("website.promo.sectionSchedule")}>
-          <label className="field">
-            {t("website.sales.startsAt")}
-            <input
-              type="datetime-local"
+          <div>
+            <DateTimeField
+              label={t("website.sales.startsAt")}
               value={form.startsAt}
               disabled={saving}
-              data-testid="website-promo-starts"
-              onChange={(event) => update("startsAt", event.target.value)}
+              clearable
+              testId="website-promo-starts"
+              onChange={(next) => update("startsAt", next)}
             />
             {fieldError(errors.startsAt)}
-          </label>
-          <label className="field">
-            {t("website.sales.endsAt")}
-            <input
-              type="datetime-local"
+          </div>
+          <div>
+            <DateTimeField
+              label={t("website.sales.endsAt")}
               value={form.endsAt}
               disabled={saving}
-              data-testid="website-promo-ends"
-              onChange={(event) => update("endsAt", event.target.value)}
+              clearable
+              testId="website-promo-ends"
+              onChange={(next) => update("endsAt", next)}
             />
             {fieldError(errors.endsAt)}
-          </label>
+          </div>
         </Section>
 
+        <ConflictNotice
+          kind="offer"
+          conflicts={conflicts}
+          disabled={saving}
+          testId="website-promo-conflict"
+          onProceed={() => void submit(true)}
+        />
         <div className="staff-modal__actions">
           <button className="button button--quiet" onClick={onCancel} disabled={saving}>
             {t("common.cancel")}
@@ -614,6 +654,7 @@ function TargetPicker({
         <label className="field">
           {t("website.promo.targetSearch")}
           <input
+            className="search-input"
             type="search"
             value={search}
             disabled={disabled}

@@ -1,4 +1,4 @@
-import type { PosContextResponse } from "@shifted/clothing-commerce-sdk";
+import { ReceiptDesignSchema, type PosContextResponse } from "@shifted/clothing-commerce-sdk";
 import { describe, expect, it } from "vitest";
 
 import { resolveRegisters } from "./context";
@@ -35,7 +35,12 @@ function register(id: string): PosContextResponse["registers"][number] {
 function context(registers: PosContextResponse["registers"]): PosContextResponse {
   return {
     business: {
-      tenant: { displayName: "Dev Store", legalName: null, taxIdentifier: null },
+      tenant: {
+        displayName: "Dev Store",
+        legalName: null,
+        taxIdentifier: null,
+        receipt: ReceiptDesignSchema.parse({}),
+      },
     },
     registers,
   };

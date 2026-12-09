@@ -1,4 +1,8 @@
-import type { PosQuoteResponse, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
+import type {
+  ManualDiscountInput,
+  PosQuoteResponse,
+  TenantCommerceClient,
+} from "@shifted/clothing-commerce-sdk";
 
 import { classifyCommerceError, type CommerceErrorView } from "../commerce/errors";
 
@@ -18,12 +22,22 @@ export type QuoteState =
   | { status: "ready"; quote: PosQuoteResponse }
   | { status: "error"; error: CommerceErrorView; previous: PosQuoteResponse | null };
 
-function signatureOf(basket: QuoteBasket, appliedCode: string | null): string {
+function discountSignature(discount: ManualDiscountInput | null): string {
+  if (!discount) return "";
+  const value = discount.kind === "percentage" ? discount.percentBp : discount.amountMinor;
+  return `${discount.kind}:${value}`;
+}
+
+function signatureOf(
+  basket: QuoteBasket,
+  appliedCode: string | null,
+  manualDiscount: ManualDiscountInput | null,
+): string {
   const lines = basket.lines
     .map((line) => `${line.variantId}:${line.quantity}`)
     .sort()
     .join(",");
-  return `${basket.registerId}|${lines}|code=${appliedCode ?? ""}`;
+  return `${basket.registerId}|${lines}|code=${appliedCode ?? ""}|off=${discountSignature(manualDiscount)}`;
 }
 
 /**
@@ -64,16 +78,17 @@ export class QuoteController {
     basket: QuoteBasket | null,
     appliedCode: string | null,
     nonce = 0,
+    manualDiscount: ManualDiscountInput | null = null,
   ): void {
     if (!client || !basket || basket.lines.length === 0) {
       this.reset();
       return;
     }
-    const signature = `${signatureOf(basket, appliedCode)}#${nonce}`;
+    const signature = `${signatureOf(basket, appliedCode, manualDiscount)}#${nonce}`;
     if (signature === this.signature) return;
     this.signature = signature;
     this.emit({ status: "loading", previous: this.lastGood });
-    this.schedule(client, basket, appliedCode, signature);
+    this.schedule(client, basket, appliedCode, manualDiscount, signature);
   }
 
   /** Drop any in-flight quote and clear pricing. Used when the basket empties or connection is lost. */
@@ -89,11 +104,12 @@ export class QuoteController {
     client: TenantCommerceClient,
     basket: QuoteBasket,
     appliedCode: string | null,
+    manualDiscount: ManualDiscountInput | null,
     signature: string,
   ): void {
     this.cancelTimer();
     const seq = (this.seq += 1);
-    const fire = () => void this.fire(client, basket, appliedCode, signature, seq);
+    const fire = () => void this.fire(client, basket, appliedCode, manualDiscount, signature, seq);
     if (this.delayMs <= 0) {
       fire();
       return;
@@ -105,6 +121,7 @@ export class QuoteController {
     client: TenantCommerceClient,
     basket: QuoteBasket,
     appliedCode: string | null,
+    manualDiscount: ManualDiscountInput | null,
     signature: string,
     seq: number,
   ): Promise<void> {
@@ -113,6 +130,7 @@ export class QuoteController {
         registerId: basket.registerId,
         lines: basket.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
         ...(appliedCode ? { promotionCode: appliedCode } : {}),
+        ...(manualDiscount ? { manualDiscount } : {}),
       });
       if (this.isStale(seq, signature)) return;
       this.lastGood = quote;

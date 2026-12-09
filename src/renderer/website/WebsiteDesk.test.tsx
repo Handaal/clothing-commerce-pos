@@ -307,6 +307,68 @@ describe("HomePagePanel", () => {
     });
   });
 
+  it("picks the hero's featured product, its photo, tag text and price switch", async () => {
+    const updateStorefrontContent = vi.fn().mockImplementation(async (input) => ({
+      hero: { ...input.hero },
+      featuredHeading: input.featuredHeading,
+      featuredProductIds: input.featuredProductIds,
+      featuredCollectionIds: input.featuredCollectionIds,
+    }));
+    const PHOTO_2 = "cccccccc-0000-4000-8000-000000000002";
+    const listProductMedia = vi.fn().mockResolvedValue({
+      media: [
+        {
+          id: "cccccccc-0000-4000-8000-000000000001",
+          variantId: null,
+          bucket: "m",
+          path: "a",
+          altText: null,
+          position: 0,
+          isPrimary: true,
+        },
+        {
+          id: PHOTO_2,
+          variantId: null,
+          bucket: "m",
+          path: "b",
+          altText: "Back",
+          position: 1,
+          isPrimary: false,
+        },
+      ],
+    });
+    const client = {
+      getStorefrontContent: vi.fn().mockResolvedValue(content),
+      updateStorefrontContent,
+      listProducts: vi.fn().mockResolvedValue(products),
+      listCollections: vi.fn().mockResolvedValue({ collections: [] }),
+      listProductMedia,
+    } as never;
+    wrap(<HomePagePanel client={client} />);
+
+    const section = await screen.findByTestId("website-hero-product");
+    expect(within(section).getByText(/website shows a best seller/)).toBeTruthy();
+    fireEvent.click(await within(section).findByRole("checkbox", { name: /Linen Shirt/ }));
+    await waitFor(() => expect(listProductMedia).toHaveBeenCalledWith(PRODUCT_A));
+    const photoSelect = within(section).getByRole("button", { name: "Photo to show" });
+    await waitFor(() => expect(photoSelect).not.toHaveProperty("disabled", true));
+    fireEvent.click(photoSelect);
+    fireEvent.mouseDown(within(section).getByRole("option", { name: /Photo 2 · Back/ }));
+    fireEvent.change(screen.getByTestId("website-hero-product-label"), {
+      target: { value: "Linen, back in stock" },
+    });
+    fireEvent.click(screen.getByTestId("website-hero-product-price"));
+
+    fireEvent.click(screen.getByTestId("website-home-save"));
+    await waitFor(() => expect(updateStorefrontContent).toHaveBeenCalledTimes(1));
+    expect(updateStorefrontContent.mock.calls[0][0].hero).toMatchObject({
+      featuredProductId: PRODUCT_A,
+      featuredMediaId: PHOTO_2,
+      featuredLabel: "Linen, back in stock",
+      featuredShowPrice: false,
+    });
+  });
+
   it("rejects a non-image file without calling the API", async () => {
     const createStorefrontHeroImageIntent = vi.fn();
     const client = {
@@ -342,7 +404,8 @@ describe("PublicationPanel", () => {
     const row = await screen.findByTestId(`website-product-${PRODUCT_A}`);
     // The archived product is filtered out by the default "Active" lifecycle filter.
     expect(screen.queryByTestId(`website-product-${PRODUCT_B}`)).toBeNull();
-    expect(within(row).getByText("Not checked this session")).toBeTruthy();
+    // Fixture rows carry no storefrontStatus (an older API): the state reads "Unknown".
+    expect(within(row).getByText("Unknown")).toBeTruthy();
 
     fireEvent.click(within(row).getByRole("button", { name: "Publish" }));
     expect(await within(row).findByText("Published")).toBeTruthy();
@@ -352,6 +415,36 @@ describe("PublicationPanel", () => {
     expect(unpublishProduct).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("website-confirm"));
     expect(await within(row).findByText("Not published")).toBeTruthy();
+  });
+
+  it("shows each product's website state from the list and filters by it (SDK 0.68)", async () => {
+    const client = {
+      listProducts: vi.fn().mockResolvedValue({
+        ...products,
+        items: [
+          { ...products.items[0], storefrontStatus: "published" },
+          {
+            id: "11111111-1111-4111-8111-1111111111c3",
+            name: "Wool Coat",
+            styleCode: "WC-1",
+            status: "active",
+            brandId: BRAND,
+            storefrontStatus: "unpublished",
+          },
+        ],
+      }),
+      publishProduct: vi.fn(),
+      unpublishProduct: vi.fn(),
+    } as never;
+    wrap(<PublicationPanel client={client} />);
+    const row = await screen.findByTestId(`website-product-${PRODUCT_A}`);
+    expect(within(row).getByText("Published")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Publish again" })).toBeTruthy();
+    const coat = screen.getByTestId("website-product-11111111-1111-4111-8111-1111111111c3");
+    expect(within(coat).getByText("Not published")).toBeTruthy();
+    expect(
+      (within(coat).getByRole("button", { name: "Unpublish" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });
 

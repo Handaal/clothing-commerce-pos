@@ -2,6 +2,7 @@ import { app, BrowserWindow, net, safeStorage, session, shell } from "electron";
 import path from "node:path";
 
 import { registerActivityIpc } from "./activity/ipc";
+import { registerCashDrawerIpc } from "./cash-drawer/ipc";
 import { registerOfflineIpc } from "./offline/ipc";
 import { registerPosAuthIpc } from "./local-users/ipc";
 import { registerPosSessionIpc } from "./pos-session/ipc";
@@ -14,6 +15,7 @@ import { isAllowedRendererNavigation, PRODUCTION_RENDERER_ORIGIN } from "./rende
 import { startRendererServer } from "./renderer-server";
 import { resolveMainApiOrigin } from "./runtime-config";
 import { secureWebPreferences } from "./security";
+import { registerPrintingIpc } from "./printing/ipc";
 import { registerViewIpc } from "./view-ipc";
 
 function createWindow(rendererUrl: string): void {
@@ -92,8 +94,10 @@ if (!hasSingleInstanceLock) {
       registerReturnIpc(() => offlineRuntime!.getReturns(), rendererUrl);
       registerSalesIpc(() => offlineRuntime!.getSales(), rendererUrl);
       registerActivityIpc(() => offlineRuntime!.getActivityStore(), rendererUrl);
+      registerCashDrawerIpc(() => offlineRuntime!.getCashDrawerStore(), rendererUrl);
       registerPosAuthIpc(() => offlineRuntime!.getUserStore(), rendererUrl);
       registerViewIpc(rendererUrl);
+      registerPrintingIpc(rendererUrl);
       // POS-native (pos_pin) connected session: username + PIN → server access token, cached OS-encrypted
       // in the main process. This is the connected floor login (ADR-043: the POS has no Clerk).
       posSessionManager = new PosSessionManager(

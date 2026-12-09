@@ -5,7 +5,11 @@ import type {
   ProductLevel,
   ProductsReportResponse,
   ProductView,
+  ProfitabilityReportResponse,
+  DailySalesReportResponse,
+  CashShiftReportResponse,
   PromotionsReportResponse,
+  ReportInsightsResponse,
   ReportExportQuery,
   ReportSummaryResponse,
   ReturnsReportResponse,
@@ -17,32 +21,50 @@ import type {
   SuppliersReportResponse,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
+import { sectionsFromDom } from "../export/dom-sections";
+import { useExportSource } from "../export/ExportContext";
+import { joinSubtitle, rangeSubtitle } from "../export/helpers";
+import { formatDate, formatDateTime } from "../format";
 import { BUSINESS_CURRENCY, formatMoney } from "../money";
 import { DateRangeFilter } from "../shell/DateRangeFilter";
 import { useI18n, type TVars } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
+import { CashDrawerReport } from "./CashDrawerReport";
+import { DailySalesReport } from "./DailySalesReport";
+import { InsightsReport } from "./InsightsReport";
 import { OfflineLocalReport } from "./OfflineLocalReport";
+import { ProductLifecycleReport } from "./ProductLifecycleReport";
 
 type T = (key: string, vars?: TVars) => string;
 type Tab =
+  | "insights"
+  | "daily"
+  | "drawer"
   | "summary"
   | "sales"
   | "products"
+  | "profitability"
   | "inventory"
+  | "lifecycle"
   | "returns"
   | "promotions"
   | "suppliers"
   | "workforce";
 
 const TABS: readonly { id: Tab; labelKey: string }[] = [
+  { id: "insights", labelKey: "reports.tab.insights" },
+  { id: "daily", labelKey: "reports.tab.daily" },
+  { id: "drawer", labelKey: "reports.tab.drawer" },
   { id: "summary", labelKey: "reports.tab.summary" },
   { id: "sales", labelKey: "reports.tab.sales" },
   { id: "products", labelKey: "reports.tab.products" },
+  { id: "profitability", labelKey: "reports.tab.profitability" },
   { id: "inventory", labelKey: "reports.tab.inventory" },
+  { id: "lifecycle", labelKey: "reports.tab.lifecycle" },
   { id: "returns", labelKey: "reports.tab.returns" },
   { id: "promotions", labelKey: "reports.tab.promotions" },
   { id: "suppliers", labelKey: "reports.tab.suppliers" },
@@ -51,10 +73,16 @@ const TABS: readonly { id: Tab; labelKey: string }[] = [
 
 // One loaded report. The union keeps each response strongly typed while a single loader drives the view.
 type Payload =
+  | { kind: "insights"; data: ReportInsightsResponse; payroll: PayrollReportResponse | null }
+  | { kind: "daily"; data: DailySalesReportResponse }
+  | { kind: "drawer"; data: CashShiftReportResponse }
   | { kind: "summary"; data: ReportSummaryResponse }
   | { kind: "sales"; data: SalesReportResponse }
   | { kind: "products"; data: ProductsReportResponse }
+  | { kind: "profitability"; data: ProfitabilityReportResponse }
   | { kind: "inventory"; data: InventoryReportResponse }
+  // The lifecycle tab loads its own data (list, then one item), so it carries none here.
+  | { kind: "lifecycle" }
   | { kind: "returns"; data: ReturnsReportResponse }
   | { kind: "promotions"; data: PromotionsReportResponse }
   | { kind: "suppliers"; data: SuppliersReportResponse }
@@ -83,11 +111,7 @@ function defaultRange(): { start: string; end: string } {
   return { start: isoDate(start), end: isoDate(end) };
 }
 
-const fmtDate = (iso: string | null | undefined, locale: string): string => {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(locale, { dateStyle: "medium" });
-};
+const fmtDate = (iso: string | null | undefined, locale: string): string => formatDate(iso, locale);
 
 // A derived ratio rendered as a percentage. Returns an em dash when the denominator is zero so an
 // empty period never shows a misleading "0%" or NaN.
@@ -99,19 +123,19 @@ const fmtPercent = (numerator: number, denominator: number, locale: string): str
   }).format(numerator / denominator);
 };
 
-const fmtDateTime = (iso: string | null | undefined, locale: string): string => {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
-};
+const fmtDateTime = (iso: string | null | undefined, locale: string): string =>
+  formatDateTime(iso, locale);
 
 // Append the next page's items onto the current payload of the same kind (paginated tabs only).
 function mergePayload(prev: Payload, next: Payload): Payload {
   if (prev.kind === "products" && next.kind === "products")
     return {
       kind: "products",
+      data: { ...next.data, items: [...prev.data.items, ...next.data.items] },
+    };
+  if (prev.kind === "profitability" && next.kind === "profitability")
+    return {
+      kind: "profitability",
       data: { ...next.data, items: [...prev.data.items, ...next.data.items] },
     };
   if (prev.kind === "inventory" && next.kind === "inventory")
@@ -134,7 +158,12 @@ function mergePayload(prev: Payload, next: Payload): Payload {
 
 function nextCursorOf(payload: Payload | null): string | null {
   if (!payload) return null;
-  if (payload.kind === "products" || payload.kind === "inventory" || payload.kind === "suppliers")
+  if (
+    payload.kind === "products" ||
+    payload.kind === "profitability" ||
+    payload.kind === "inventory" ||
+    payload.kind === "suppliers"
+  )
     return payload.data.pageInfo.hasMore ? payload.data.pageInfo.nextCursor : null;
   if (payload.kind === "returns")
     return payload.data.pageInfo?.hasMore ? (payload.data.pageInfo.nextCursor ?? null) : null;
@@ -146,7 +175,7 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
   const initial = defaultRange();
   const [startDate, setStartDate] = useState(initial.start);
   const [endDate, setEndDate] = useState(initial.end);
-  const [tab, setTab] = useState<Tab>("summary");
+  const [tab, setTab] = useState<Tab>("insights");
 
   // Per-tab view selectors; harmless to keep mounted regardless of the active tab.
   const [salesView, setSalesView] = useState<SalesView>("channel");
@@ -165,6 +194,24 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
   const fetchPage = useCallback(
     async (cursor?: string): Promise<Payload> => {
       switch (tab) {
+        case "insights": {
+          // Payroll is a separate permission; the overview still loads without it.
+          const [insights, payroll] = await Promise.all([
+            client.getInsightsReport({ startDate, endDate }),
+            client.getPayrollReport({ from: startDate, to: endDate }).catch(() => null),
+          ]);
+          return { kind: "insights", data: insights, payroll };
+        }
+        case "daily":
+          return {
+            kind: "daily",
+            data: await client.getDailySalesReport({ startDate, endDate }),
+          };
+        case "drawer":
+          return {
+            kind: "drawer",
+            data: await client.getCashShiftReport({ startDate, endDate }),
+          };
         case "summary":
           return { kind: "summary", data: await client.getReportSummary({ startDate, endDate }) };
         case "sales":
@@ -189,6 +236,15 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
               ...(cursor ? { cursor } : {}),
             }),
           };
+        case "profitability":
+          // Current catalogue state: prices and costs have no period, so the date range is not sent.
+          return {
+            kind: "profitability",
+            data: await client.getProfitabilityReport({
+              limit: PAGE_LIMIT,
+              ...(cursor ? { cursor } : {}),
+            }),
+          };
         case "inventory":
           return {
             kind: "inventory",
@@ -200,6 +256,8 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
               ...(cursor ? { cursor } : {}),
             }),
           };
+        case "lifecycle":
+          return { kind: "lifecycle" };
         case "returns":
           return {
             kind: "returns",
@@ -312,6 +370,31 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
 
   const canLoadMore = nextCursorOf(payload) !== null;
 
+  // Export (PDF / Excel): the open report's figures — its summary cards, tables and ranked lists —
+  // read from the report view as text (see export/dom-sections) and laid out as branded tables.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useExportSource(() => {
+    const tabLabel = t(TABS.find((item) => item.id === tab)?.labelKey ?? "nav.reports");
+    const periodless =
+      tab === "profitability" ||
+      tab === "lifecycle" ||
+      (tab === "inventory" && inventoryView === "balances");
+    return {
+      title: `${t("nav.reports")} · ${tabLabel}`,
+      subtitle: joinSubtitle(
+        periodless ? null : rangeSubtitle(startDate, endDate, t),
+        canLoadMore ? t("export.loadedOnlyShort") : null,
+      ),
+      filename: `${t("nav.reports")} ${tabLabel}`,
+      sections: loading
+        ? []
+        : sectionsFromDom(bodyRef.current, {
+            item: t("export.col.item"),
+            value: t("export.col.value"),
+          }),
+    };
+  });
+
   return (
     <main className="staff-shell">
       <header className="staff-topbar">
@@ -320,12 +403,14 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
           <h1>{t("nav.reports")}</h1>
         </div>
         <div className="staff-filters">
-          <DateRangeFilter
-            from={startDate}
-            to={endDate}
-            onFromChange={setStartDate}
-            onToChange={setEndDate}
-          />
+          {tab === "lifecycle" ? null : (
+            <DateRangeFilter
+              from={startDate}
+              to={endDate}
+              onFromChange={setStartDate}
+              onToChange={setEndDate}
+            />
+          )}
           {exportDataset ? (
             <button
               className="button button--quiet"
@@ -376,7 +461,13 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
       {loading ? (
         <SkeletonLines lines={6} label={t("reports.loading")} />
       ) : payload ? (
-        <ReportBody payload={payload} salesView={salesView} />
+        <div ref={bodyRef} className="report-export-root">
+          {payload.kind === "lifecycle" ? (
+            <ProductLifecycleReport client={client} />
+          ) : (
+            <ReportBody payload={payload} salesView={salesView} />
+          )}
+        </div>
       ) : null}
 
       {!loading && canLoadMore ? (
@@ -522,12 +613,25 @@ function ViewSelectors(props: {
 
 function ReportBody({ payload, salesView }: { payload: Payload; salesView: SalesView }) {
   switch (payload.kind) {
+    case "insights":
+      return <InsightsReport data={payload.data} payroll={payload.payroll} />;
+    case "daily":
+      return <DailySalesReport data={payload.data} />;
+    case "drawer":
+      return (
+        <CashDrawerReport
+          data={payload.data}
+          bridge={typeof window === "undefined" ? undefined : window.cashDrawer}
+        />
+      );
     case "summary":
       return <SummaryReport data={payload.data} />;
     case "sales":
       return <SalesReport data={payload.data} view={salesView} />;
     case "products":
       return <ProductsReport data={payload.data} />;
+    case "profitability":
+      return <ProfitabilityReport data={payload.data} />;
     case "inventory":
       return <InventoryReport data={payload.data} />;
     case "returns":
@@ -538,6 +642,8 @@ function ReportBody({ payload, salesView }: { payload: Payload; salesView: Sales
       return <SuppliersReport data={payload.data} />;
     case "workforce":
       return <WorkforceReport data={payload.data} />;
+    case "lifecycle":
+      return null;
   }
 }
 
@@ -586,7 +692,7 @@ function WorkforceReport({ data }: { data: PayrollReportResponse }) {
           <tbody>
             {data.items.map((row) => (
               <tr key={row.membershipId}>
-                <td>{row.memberDisplayName ?? row.memberEmail ?? row.membershipId}</td>
+                <td>{row.memberDisplayName ?? t("staff.member")}</td>
                 <td>{row.workedHours.toFixed(1)}</td>
                 <td>{row.overtimeHours.toFixed(1)}</td>
                 <td>{formatMoney(row.overtimeAmountMinor, row.currency, locale)}</td>
@@ -728,6 +834,23 @@ function SummaryReport({ data }: { data: ReportSummaryResponse }) {
       </p>
     </>
   );
+}
+
+const OPERATION_TYPES = new Set([
+  "opening",
+  "adjustment",
+  "correction",
+  "receipt",
+  "sale",
+  "return",
+  "transfer",
+  "issue",
+]);
+
+// Stock operation codes in plain words ("receipt" → "Stock received").
+function operationLabel(type: string | undefined, t: T): string {
+  if (!type) return "—";
+  return OPERATION_TYPES.has(type) ? t(`reports.op.${type}`) : t("reports.op.other");
 }
 
 function salesDimension(item: SalesReportItem, view: SalesView, t: T, locale: string): string {
@@ -910,7 +1033,6 @@ function InventoryReport({ data }: { data: InventoryReportResponse }) {
                   <th>{t("orders.product")}</th>
                   <th>{t("inventory.location")}</th>
                   <th className="end">{t("inventory.onHand")}</th>
-                  <th className="end">{t("inventory.version")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -924,7 +1046,6 @@ function InventoryReport({ data }: { data: InventoryReportResponse }) {
                     <td className="end">
                       <strong>{item.onHandQuantity ?? 0}</strong>
                     </td>
-                    <td className="end muted">{item.version ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -944,7 +1065,7 @@ function InventoryReport({ data }: { data: InventoryReportResponse }) {
                 {data.items.map((item, index) => (
                   <tr key={`${item.operationId ?? ""}-${index}`}>
                     <td>{fmtDateTime(item.occurredAt, locale)}</td>
-                    <td>{item.operationType ?? "—"}</td>
+                    <td>{operationLabel(item.operationType, t)}</td>
                     <td>
                       <strong>{item.productName ?? item.sku ?? "—"}</strong>
                       {item.sku ? <small>{t("cashier.sku", { sku: item.sku })}</small> : null}
@@ -977,7 +1098,7 @@ function InventoryReport({ data }: { data: InventoryReportResponse }) {
                 {data.items.map((item, index) => (
                   <tr key={`${item.operationId ?? ""}-${index}`}>
                     <td>{fmtDateTime(item.occurredAt, locale)}</td>
-                    <td>{item.operationType ?? "—"}</td>
+                    <td>{operationLabel(item.operationType, t)}</td>
                     <td>{item.supplierName ?? "—"}</td>
                     <td className="end">{item.lineCount ?? 0}</td>
                     <td className="end">{item.unitsIn ?? 0}</td>
@@ -1052,7 +1173,13 @@ function ReturnsReport({ data }: { data: ReturnsReportResponse }) {
                 <tbody>
                   {summary.byDisposition.map((row) => (
                     <tr key={row.disposition}>
-                      <td>{row.disposition}</td>
+                      <td>
+                        {row.disposition === "restock"
+                          ? t("reports.disposition.restock")
+                          : row.disposition === "non_restock"
+                            ? t("reports.disposition.nonRestock")
+                            : t("reports.disposition.other")}
+                      </td>
                       <td className="end">{row.returnedQuantity}</td>
                     </tr>
                   ))}
@@ -1174,6 +1301,85 @@ function SuppliersReport({ data }: { data: SuppliersReportResponse }) {
                 <td className="end muted">{fmtDate(item.lastReceiptAt, locale)}</td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// Margin as a percentage from basis points (2917 → 29.2 %).
+const fmtMargin = (basisPoints: number, locale: string): string =>
+  new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(
+    basisPoints / 10_000,
+  );
+
+function ProfitabilityReport({ data }: { data: ProfitabilityReportResponse }) {
+  const { t, locale } = useI18n();
+  if (data.items.length === 0)
+    return <p className="staff-empty">{t("reports.profitability.empty")}</p>;
+  const missingCost = data.items.filter((item) => item.unitCostMinor === null).length;
+  return (
+    <section className="staff-card">
+      <div className="staff-card__head">
+        <h2>{t("reports.profitability.title")}</h2>
+        <p className="muted">{t("reports.profitability.hint")}</p>
+      </div>
+      {missingCost > 0 ? (
+        <p className="muted profit-missing-cost">
+          {t("reports.profitability.missingCost", {
+            count: missingCost,
+            total: data.items.length,
+          })}
+        </p>
+      ) : null}
+      <div className="staff-table-wrap">
+        <table className="staff-table">
+          <thead>
+            <tr>
+              <th>{t("reports.profitability.item")}</th>
+              <th>{t("reports.profitability.sku")}</th>
+              <th className="end">{t("reports.profitability.price")}</th>
+              <th className="end">{t("reports.profitability.cost")}</th>
+              <th className="end">{t("reports.profitability.difference")}</th>
+              <th className="end">{t("reports.profitability.margin")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.items.map((item) => {
+              const loss = item.profitMinor !== null && item.profitMinor < 0;
+              return (
+                <tr key={`${item.variantId}:${item.currency}`}>
+                  <td>
+                    <strong>{item.productName}</strong>
+                    {item.variantName ? <span className="muted"> · {item.variantName}</span> : null}
+                  </td>
+                  <td className="muted">{item.sku}</td>
+                  <td className="end">
+                    {formatMoney(item.sellingPriceMinor, item.currency, locale)}
+                  </td>
+                  <td className="end">
+                    {item.unitCostMinor === null ? (
+                      <span className="muted">{t("reports.profitability.noCost")}</span>
+                    ) : (
+                      formatMoney(item.unitCostMinor, item.currency, locale)
+                    )}
+                  </td>
+                  <td className={`end${loss ? " profit-loss" : ""}`}>
+                    {item.profitMinor === null
+                      ? "—"
+                      : formatMoney(item.profitMinor, item.currency, locale)}
+                  </td>
+                  <td className={`end${loss ? " profit-loss" : ""}`}>
+                    {item.marginBasisPoints === null ? (
+                      "—"
+                    ) : (
+                      <strong>{fmtMargin(item.marginBasisPoints, locale)}</strong>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

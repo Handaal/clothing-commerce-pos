@@ -2,6 +2,13 @@ import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import type { ActivityBridge, ActivityEventInput, ActivityListQuery } from "../shared/activity";
 import type {
+  AdoptCashShiftInput,
+  CashDrawerBridge,
+  CashDrawerSyncPhase,
+  CloseCashShiftInput,
+  OpenCashShiftInput,
+} from "../shared/cash-drawer";
+import type {
   OfflineAttendanceEventInput,
   OfflineBridge,
   OfflineBootstrapInput,
@@ -20,6 +27,7 @@ import type {
 import type { ReturnsBridge, ReturnSession, ReturnIntent } from "../shared/returns";
 import type { ConnectedSaleIntent, ConnectedSaleSession, SalesBridge } from "../shared/sales";
 import type { PosAuthBridge, PosRosterCacheEntry } from "../shared/pos-auth";
+import type { PrinterConfig, PrintingBridge } from "../shared/printing";
 import type { PosSessionBridge } from "../shared/pos-session";
 
 // Sandboxed Electron preloads cannot require arbitrary local modules. Keep this fixed allowlist
@@ -78,9 +86,22 @@ export interface ViewBridge {
   readonly setZoom: (factor: number) => void;
   // Match the native window frame (title bar / border) to the app's light/dark theme.
   readonly setNativeTheme: (theme: "light" | "dark") => Promise<void>;
+  // Save an exported report (PDF or Excel bytes built by the renderer); the main process owns the
+  // save dialog and the disk write.
+  readonly saveExport: (request: {
+    fileName: string;
+    kind: "pdf" | "xlsx";
+    bytes: Uint8Array;
+  }) => Promise<{ saved: boolean; filePath?: string }>;
 }
 
 const viewBridge: ViewBridge = Object.freeze({
+  saveExport: (request: { fileName: string; kind: "pdf" | "xlsx"; bytes: Uint8Array }) =>
+    ipcRenderer.invoke("view:save-export", {
+      fileName: String(request.fileName),
+      kind: request.kind === "xlsx" ? "xlsx" : "pdf",
+      bytes: request.bytes instanceof Uint8Array ? request.bytes : new Uint8Array(0),
+    }) as Promise<{ saved: boolean; filePath?: string }>,
   setNativeTheme: (theme: "light" | "dark") =>
     ipcRenderer.invoke("view:set-native-theme", theme) as Promise<void>,
   setZoom: (factor: number) => {
@@ -93,6 +114,17 @@ const viewBridge: ViewBridge = Object.freeze({
 });
 
 contextBridge.exposeInMainWorld("view", viewBridge);
+
+// This till's receipt printer: where it is, and sending it ready-made receipt bytes.
+const printingBridge: PrintingBridge = Object.freeze({
+  getPrinter: () => ipcRenderer.invoke("printing:get-printer"),
+  savePrinter: (config: PrinterConfig) => ipcRenderer.invoke("printing:save-printer", config),
+  detectPrinters: () => ipcRenderer.invoke("printing:detect"),
+  print: (bytes: Uint8Array, config?: PrinterConfig) =>
+    ipcRenderer.invoke("printing:print", bytes, config),
+});
+
+contextBridge.exposeInMainWorld("printing", printingBridge);
 
 const offlineBridge: OfflineBridge = Object.freeze({
   getReadiness: () => ipcRenderer.invoke(OFFLINE_IPC_CHANNELS.readiness),
@@ -187,6 +219,34 @@ const activityBridge: ActivityBridge = Object.freeze({
   list: (query: ActivityListQuery) => ipcRenderer.invoke(ACTIVITY_IPC_CHANNELS.list, query),
 });
 contextBridge.exposeInMainWorld("activity", activityBridge);
+
+// Till cash drawer shifts (opening and closing counts). Inlined channel names keep the sandboxed preload
+// self-contained; only erased types cross from shared/cash-drawer.
+const CASH_DRAWER_IPC_CHANNELS = Object.freeze({
+  current: "cash-drawer:current",
+  open: "cash-drawer:open",
+  close: "cash-drawer:close",
+  adopt: "cash-drawer:adopt",
+  pending: "cash-drawer:pending",
+  recent: "cash-drawer:recent",
+  markSynced: "cash-drawer:mark-synced",
+  recordSyncError: "cash-drawer:record-sync-error",
+});
+
+const cashDrawerBridge: CashDrawerBridge = Object.freeze({
+  current: (registerId: string) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.current, registerId),
+  open: (input: OpenCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.open, input),
+  close: (input: CloseCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.close, input),
+  adopt: (input: AdoptCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.adopt, input),
+  pending: () => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.pending),
+  recent: (registerId: string, limit: number) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recent, registerId, limit),
+  markSynced: (id: string, phase: CashDrawerSyncPhase, serverJson: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.markSynced, id, phase, serverJson),
+  recordSyncError: (id: string, message: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recordSyncError, id, message),
+});
+contextBridge.exposeInMainWorld("cashDrawer", cashDrawerBridge);
 
 // Display-only POS roster cache (ADR-043): no login/PIN/verify channel exists. Inlined channel names keep the
 // sandboxed preload self-contained; only erased types cross from shared/pos-auth.

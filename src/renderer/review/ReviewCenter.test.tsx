@@ -109,13 +109,13 @@ describe("ReviewCenter", () => {
   it("shows evidence, local vs server ids, and offers only the allowed actions", async () => {
     render(<ReviewCenter bridge={bridge()} />);
     fireEvent.click(await screen.findByText("Goods received"));
-    expect(screen.getByText(/kept exactly as saved/)).toBeTruthy();
+    expect(screen.getByText(/saved exactly as it was/)).toBeTruthy();
     expect(screen.getByText("local-1")).toBeTruthy();
     expect(screen.getAllByText("Not yet").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Retry unchanged" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 
     fireEvent.click(screen.getByText("R-0001"));
-    expect(screen.queryByRole("button", { name: "Retry unchanged" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByText("No action is needed or allowed here.")).toBeTruthy();
   });
 
@@ -128,9 +128,9 @@ describe("ReviewCenter", () => {
     });
     render(<ReviewCenter bridge={bridge({ reviewRetry })} />);
     fireEvent.click(await screen.findByText("Goods received"));
-    fireEvent.click(screen.getByRole("button", { name: "Retry unchanged" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText(/will not be duplicated/);
-    fireEvent.click(screen.getByRole("button", { name: "Retry unchanged" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("Queued again, unchanged");
     const [first, second] = reviewRetry.mock.calls.map((call) => call[0].actionId);
     expect(first).toBe(second);
@@ -142,12 +142,12 @@ describe("ReviewCenter", () => {
     fireEvent.click(await screen.findByText("Stock count"));
     expect(screen.getByText(/found a conflict with current data/)).toBeTruthy();
     expect(screen.getByText("OIX_STALE_BASE")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry unchanged" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByText(/manager/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /approv|manager|resolution|request/i })).toBeNull();
     fireEvent.click(screen.getByText("Stock adjustment"));
     expect(screen.getByText(/No approved rule exists/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry unchanged" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await waitFor(() => expect(offline.reviewRequestResolution).not.toHaveBeenCalled());
   });
 });
@@ -193,9 +193,9 @@ describe("OfflineIntentPanel", () => {
   it("says honestly when the register has not enabled any offline request", async () => {
     render(<OfflineIntentPanel operations={["inventory.receive"]} bridge={intentBridge([])} />);
     expect(
-      await screen.findByText("Offline requests are not enabled for this register."),
+      await screen.findByText("Offline requests are not turned on for this till."),
     ).toBeTruthy();
-    expect(screen.getByText(/records a signed request/)).toBeTruthy();
+    expect(screen.getByText(/saves your request on the till/)).toBeTruthy();
   });
 
   it("records an offline goods receive as a provisional request (never a stock change)", async () => {

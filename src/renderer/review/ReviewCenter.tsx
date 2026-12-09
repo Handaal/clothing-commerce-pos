@@ -8,6 +8,7 @@ import type {
   ReviewStatus,
 } from "../../shared/offline";
 import { formatDateTime } from "../format";
+import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 
@@ -171,6 +172,7 @@ export function ReviewCenter({
         <label>
           {t("review.filter.search")}
           <input
+            className="search-input"
             type="search"
             value={search}
             maxLength={100}
@@ -245,12 +247,6 @@ export function ReviewCenter({
           </h3>
           <p className="review-detail__meaning">{t(`review.meaning.${selected.status}`)}</p>
           <dl className="review-evidence">
-            <dt>{t("review.field.localId")}</dt>
-            <dd>{selected.localId}</dd>
-            <dt>{t("review.field.syncCommandId")}</dt>
-            <dd>{selected.syncCommandId}</dd>
-            <dt>{t("review.field.serverId")}</dt>
-            <dd>{selected.serverIngestionId ?? t("review.field.notYet")}</dd>
             <dt>{t("review.field.serverReceivedAt")}</dt>
             <dd>
               {selected.serverReceivedAt
@@ -259,20 +255,38 @@ export function ReviewCenter({
             </dd>
             <dt>{t("review.field.updatedAt")}</dt>
             <dd>{formatDateTime(selected.updatedAt, locale)}</dd>
-            <dt>{t("review.field.payloadHash")}</dt>
-            <dd className="review-evidence__mono">{selected.payloadHash.slice(0, 16)}…</dd>
             {selected.lastErrorMessage ? (
               <>
                 <dt>{t("review.field.lastError")}</dt>
-                <dd>
-                  {selected.lastErrorCode}: {selected.lastErrorMessage}
-                </dd>
+                <dd>{selected.lastErrorMessage}</dd>
               </>
             ) : null}
-            {selected.evidence.map((entry) => (
-              <FragmentRow key={entry.key} label={entry.key} value={entry.value} />
-            ))}
           </dl>
+          {/* Identifiers and fingerprints only matter when talking to support; keep them folded away. */}
+          <details className="review-support">
+            <summary>{t("review.supportDetails")}</summary>
+            <dl className="review-evidence">
+              <dt>{t("review.field.localId")}</dt>
+              <dd className="review-evidence__mono">{selected.localId}</dd>
+              <dt>{t("review.field.syncCommandId")}</dt>
+              <dd className="review-evidence__mono">{selected.syncCommandId}</dd>
+              <dt>{t("review.field.serverId")}</dt>
+              <dd className="review-evidence__mono">
+                {selected.serverIngestionId ?? t("review.field.notYet")}
+              </dd>
+              <dt>{t("review.field.payloadHash")}</dt>
+              <dd className="review-evidence__mono">{selected.payloadHash.slice(0, 16)}…</dd>
+              {selected.lastErrorCode ? (
+                <>
+                  <dt>{t("review.field.errorCode")}</dt>
+                  <dd className="review-evidence__mono">{selected.lastErrorCode}</dd>
+                </>
+              ) : null}
+              {selected.evidence.map((entry) => (
+                <FragmentRow key={entry.key} label={entry.key} value={entry.value} />
+              ))}
+            </dl>
+          </details>
 
           {selected.actions.length > 0 ? (
             <>
@@ -306,11 +320,19 @@ export function ReviewCenter({
 }
 
 function FragmentRow({ label, value }: { label: string; value: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  // Evidence carries raw stored values: money in minor units and ISO instants. Show them readably.
+  const amount = Number(value);
+  const shown =
+    label.endsWith("Minor") && value.trim() !== "" && Number.isFinite(amount)
+      ? formatMoney(amount, undefined, locale)
+      : label.endsWith("At")
+        ? formatDateTime(value, locale)
+        : value;
   return (
     <>
       <dt>{t(`review.evidence.${label}`)}</dt>
-      <dd>{value}</dd>
+      <dd>{shown}</dd>
     </>
   );
 }

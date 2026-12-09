@@ -138,6 +138,7 @@ function makeClient(overrides: Partial<Record<keyof OnlineOrdersClient, unknown>
       pageInfo: { hasMore: false, nextCursor: null },
     }),
     getOrder: vi.fn(async (id: string) => details.get(id)),
+    confirmOrder: vi.fn(),
     fulfillOrder: vi.fn().mockResolvedValue(detail(OPEN, "W-1001", [2, 1])),
     cancelOrder: vi.fn().mockResolvedValue(detail(OPEN, "W-1001", [0, 0], "cancelled")),
     collectOrderPayment: vi.fn(),
@@ -166,6 +167,10 @@ describe("online order helpers", () => {
     expect(orderView({ status: "placed" }, "fulfilled")).toBe("fulfilled");
     expect(orderView({ status: "placed" }, "partially_fulfilled")).toBe("toFulfil");
     expect(orderView({ status: "placed" }, null)).toBe("toFulfil");
+    expect(orderView({ status: "placed", confirmedAt: null }, "unfulfilled")).toBe("toConfirm");
+    expect(
+      orderView({ status: "placed", confirmedAt: "2026-12-03T09:00:00.000Z" }, "unfulfilled"),
+    ).toBe("toFulfil");
     expect(orderView({ status: "placed" }, "fulfilled", "pending")).toBe("toCollect");
     expect(orderView({ status: "placed" }, "fulfilled", "captured")).toBe("fulfilled");
     expect(orderView({ status: "placed" }, "partially_fulfilled", "pending")).toBe("toFulfil");
@@ -195,6 +200,42 @@ describe("OnlineOrdersPanel", () => {
     expect(await screen.findByTestId(`website-order-${DONE}`)).toBeTruthy();
     fireEvent.click(screen.getByTestId("website-orders-view-cancelled"));
     expect(await screen.findByTestId(`website-order-${VOID}`)).toBeTruthy();
+  });
+
+  it("starts on the orders to confirm and only offers shipping after the customer confirmed", async () => {
+    const unconfirmed = detail(OPEN, "W-1001", [0, 0]);
+    unconfirmed.header.confirmedAt = null;
+    const confirmed = detail(OPEN, "W-1001", [0, 0]);
+    confirmed.header.confirmedAt = "2026-11-18T10:00:00.000Z";
+    const client = makeClient({
+      listOrders: vi.fn().mockResolvedValue({
+        items: [
+          {
+            ...summary(OPEN, "W-1001", "placed", "2026-11-18T09:00:00.000Z"),
+            confirmedAt: null,
+            fulfillmentStatus: "unfulfilled",
+          },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+      getOrder: vi.fn().mockResolvedValue(unconfirmed),
+      confirmOrder: vi.fn().mockResolvedValue(confirmed),
+    });
+    wrap(<OnlineOrdersPanel client={client as never} canConfirm canFulfill canCancel />);
+    const dialog = await openOrder(OPEN);
+    expect(screen.getByTestId("website-orders-view-toConfirm").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(within(dialog).queryByTestId("website-order-fulfil")).toBeNull();
+    expect(within(dialog).getByTestId("website-order-cancel")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("website-order-confirm"));
+    await waitFor(() => expect(client.confirmOrder).toHaveBeenCalledTimes(1));
+    expect(await within(dialog).findByTestId("website-order-fulfil")).toBeTruthy();
+    expect(within(dialog).queryByTestId("website-order-confirm")).toBeNull();
+    expect(within(dialog).getByTestId("website-order-confirmed-at")).toBeTruthy();
+    expect(screen.getByTestId("website-orders-view-toFulfil").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 
   it("searches by phone", async () => {
@@ -247,7 +288,7 @@ describe("OnlineOrdersPanel", () => {
       { lineNumber: 1, quantity: 2 },
       { lineNumber: 2, quantity: 1 },
     ]);
-    expect(await screen.findByText("Order #W-1001 fulfilled")).toBeTruthy();
+    expect(await screen.findByText("Order W-1001 fulfilled")).toBeTruthy();
     expect(within(dialog).queryByTestId("website-order-fulfil")).toBeNull();
     fireEvent.click(within(dialog).getByText("Close"));
     await waitFor(() => expect(screen.queryByTestId(`website-order-${OPEN}`)).toBeNull());
@@ -280,7 +321,7 @@ describe("OnlineOrdersPanel", () => {
         expect.objectContaining({ lines: [{ lineNumber: 1, quantity: 1 }] }),
       ),
     );
-    expect(await screen.findByText("Order #W-1001 partly shipped")).toBeTruthy();
+    expect(await screen.findByText("Order W-1001 partly shipped")).toBeTruthy();
   });
 
   it("reuses the same idempotency key when a failed fulfil is retried", async () => {
@@ -318,7 +359,7 @@ describe("OnlineOrdersPanel", () => {
         expect.objectContaining({ orderId: OPEN, reason: "Customer changed mind" }),
       ),
     );
-    expect(await screen.findByText("Order #W-1001 cancelled")).toBeTruthy();
+    expect(await screen.findByText("Order W-1001 cancelled")).toBeTruthy();
   });
 
   it("explains a server refusal in plain words", async () => {
@@ -374,7 +415,7 @@ describe("delivered + cash collected (SDK 0.54)", () => {
     );
     expect(within(dialog).getByText("Out for delivery")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("website-order-collect"));
-    expect(await screen.findByText("Order #W-1000 delivered?")).toBeTruthy();
+    expect(await screen.findByText("Order W-1000 delivered?")).toBeTruthy();
     fireEvent.click(screen.getByTestId("website-confirm"));
     await waitFor(() => expect(client.collectOrderPayment).toHaveBeenCalledTimes(1));
     const call = client.collectOrderPayment.mock.calls[0]![0] as {
@@ -383,7 +424,7 @@ describe("delivered + cash collected (SDK 0.54)", () => {
     };
     expect(call.orderId).toBe(DONE);
     expect(call.idempotencyKey).toMatch(/[0-9a-f-]{36}/);
-    expect(await screen.findByText(/Order #W-1000 delivered —/)).toBeTruthy();
+    expect(await screen.findByText(/Order W-1000 delivered —/)).toBeTruthy();
     expect(within(dialog).getByTestId("website-order-payment-status").textContent).toBe(
       "Collected",
     );

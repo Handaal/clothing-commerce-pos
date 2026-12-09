@@ -277,6 +277,16 @@ describe("PhotosPanel", () => {
         expect.objectContaining({ productId: PROD, mediaId: M2 }),
       ),
     );
+    // The editor is a dialog over the product grid; closing it returns to the grid.
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await waitFor(() =>
+      expect((screen.getByTestId("website-photos-close") as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(screen.getByTestId("website-photos-close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId(`website-photos-product-${PROD}`)).toBeTruthy();
   });
 });
 

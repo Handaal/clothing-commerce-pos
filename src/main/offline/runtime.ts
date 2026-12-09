@@ -1,3 +1,4 @@
+import { CashDrawerStore } from "../cash-drawer/store";
 import type {
   AcceptedOfflineIntent,
   LocalIntentsState,
@@ -282,6 +283,15 @@ export class OfflineRuntime {
 
   getActivityStore(): ActivityStore | undefined {
     return this.activityStore;
+  }
+
+  private cashDrawerStore?: CashDrawerStore;
+
+  /** Till cash drawer shifts; available whenever the local database is healthy. */
+  getCashDrawerStore(): CashDrawerStore | undefined {
+    if (!this.database) return undefined;
+    this.cashDrawerStore ??= new CashDrawerStore(this.database);
+    return this.cashDrawerStore;
   }
 
   getUserStore(): LocalUserStore | undefined {
