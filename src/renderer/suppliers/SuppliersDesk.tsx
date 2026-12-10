@@ -22,6 +22,8 @@ import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 import { formatDate, formatDateTime } from "../format";
 
 type SupplierDraft = {
@@ -641,29 +643,33 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
                       </span>
                     ) : null}
                   </button>
-                  <span className="suppliers-list__actions">
+                  <span className="suppliers-list__actions row-actions">
                     <button
-                      className="link"
+                      className="row-action"
                       disabled={busy || supplier.status !== "active"}
                       onClick={() => openPurchase(supplier)}
                     >
                       {t("suppliers.purchase")}
                     </button>
                     <button
-                      className="link"
+                      className="row-action"
                       disabled={busy || (due?.outstandingMinor ?? 0) === 0}
                       onClick={() => openPayment(supplier)}
                     >
                       {t("staff.pay")}
                     </button>
                     <button
-                      className="link"
+                      className="row-action"
                       disabled={busy}
                       onClick={() => openReminders(supplier)}
                     >
                       {t("suppliers.remind")}
                     </button>
-                    <button className="link" disabled={busy} onClick={() => openEdit(supplier.id)}>
+                    <button
+                      className="row-action"
+                      disabled={busy}
+                      onClick={() => openEdit(supplier.id)}
+                    >
                       {t("staff.edit")}
                     </button>
                   </span>
@@ -1146,22 +1152,34 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
                         : ""}
                     {reminder.note ? ` · ${reminder.note}` : ""}
                   </span>
-                  <span>
-                    <button
-                      className="link"
-                      onClick={() =>
-                        setReminderStatus(reminder, reminder.status === "done" ? "pending" : "done")
-                      }
-                    >
-                      {reminder.status === "done" ? t("suppliers.reopen") : t("suppliers.done")}
-                    </button>
-                    <button className="link" onClick={() => editReminder(reminder)}>
-                      {t("staff.edit")}
-                    </button>
-                    <button className="link link--danger" onClick={() => deleteReminder(reminder)}>
-                      {t("staff.delete")}
-                    </button>
-                  </span>
+                  <RowMenu
+                    items={[
+                      {
+                        key: "status",
+                        label:
+                          reminder.status === "done" ? t("suppliers.reopen") : t("suppliers.done"),
+                        icon: <Icons.sync />,
+                        onSelect: () =>
+                          void setReminderStatus(
+                            reminder,
+                            reminder.status === "done" ? "pending" : "done",
+                          ),
+                      },
+                      {
+                        key: "edit",
+                        label: t("staff.edit"),
+                        icon: <Icons.edit />,
+                        onSelect: () => editReminder(reminder),
+                      },
+                      {
+                        key: "delete",
+                        label: t("staff.delete"),
+                        icon: <Icons.trash />,
+                        danger: true,
+                        onSelect: () => void deleteReminder(reminder),
+                      },
+                    ]}
+                  />
                 </div>
               ))
             )}

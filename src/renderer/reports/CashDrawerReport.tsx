@@ -1,15 +1,20 @@
 import type { CashShift, CashShiftReportResponse } from "@shifted/clothing-commerce-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { CashDrawerBridge } from "../../shared/cash-drawer";
 import { differenceLabel } from "../cash-drawer/CashDrawerGate";
 import { formatDateTime } from "../format";
 import { BUSINESS_CURRENCY, formatMoney } from "../money";
+import { cachedReceiptIdentity, receiptDesignOf } from "../pos/receipt-identity";
+import { composeShiftReport } from "../receipt/compose";
+import { usePrintReceipt } from "../receipt/print";
+import { BlocksPaper } from "../receipt/ReceiptPaper";
 import { useI18n } from "../shell/i18n";
 
-// Cash drawer by shift: for every till shift in the period, the cash counted at the start and the end,
-// what should have been in the drawer (start + cash sales + cash paid on customer balances − cash given
-// back for returns) and the difference, flagged over / short. Counts still waiting on a till to be sent
+// Cash drawer by shift: for every cashier's shift in the period (business days), the cash counted at the
+// start and the end, what should have been in the drawer (start + their cash sales + cash they took on
+// customer balances − cash they gave back for returns) and the difference, flagged over / short. A shift
+// still open after its business day ended is flagged. Counts still waiting on a till to be sent
 // are mentioned so the owner knows the list may grow.
 
 export function CashDrawerReport({
@@ -21,6 +26,20 @@ export function CashDrawerReport({
 }) {
   const { t, locale } = useI18n();
   const [waiting, setWaiting] = useState(0);
+  const { printing, printBlocks } = usePrintReceipt();
+  const [printingShift, setPrintingShift] = useState<CashShift | null>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
+  const identity = useMemo(() => cachedReceiptIdentity(), []);
+  const design = receiptDesignOf(identity);
+  const reportOf = (shift: CashShift) => composeShiftReport(shift, identity, design, { t, locale });
+  // Reprint the end-of-shift report: render its paper (for the system print dialog) and print it.
+  useEffect(() => {
+    if (!printingShift) return;
+    void printBlocks({
+      blocks: composeShiftReport(printingShift, identity, design, { t, locale }),
+      paper: paperRef.current?.querySelector<HTMLElement>(".receipt-paper"),
+    }).finally(() => setPrintingShift(null));
+  }, [printingShift, printBlocks, identity, design, t, locale]);
   useEffect(() => {
     let active = true;
     void bridge
@@ -52,7 +71,9 @@ export function CashDrawerReport({
 
   const status = (shift: CashShift) =>
     shift.status === "open"
-      ? { text: t("drawer.stillOpen"), tone: "quiet" as const }
+      ? shift.overdue
+        ? { text: t("drawer.report.dayOver"), tone: "bad" as const }
+        : { text: t("drawer.stillOpen"), tone: "quiet" as const }
       : differenceLabel(shift.differenceMinor, money, t);
 
   return (
@@ -93,7 +114,7 @@ export function CashDrawerReport({
           <table className="staff-table cash-drawer-table">
             <thead>
               <tr>
-                <th>{t("drawer.report.till")}</th>
+                <th>{t("drawer.report.cashier")}</th>
                 <th>{t("drawer.report.started")}</th>
                 <th>{t("drawer.report.ended")}</th>
                 <th>{t("drawer.opening")}</th>
@@ -103,6 +124,7 @@ export function CashDrawerReport({
                 <th>{t("drawer.expected")}</th>
                 <th>{t("drawer.counted")}</th>
                 <th>{t("drawer.difference")}</th>
+                <th aria-label={t("drawer.printReport")} />
               </tr>
             </thead>
             <tbody>
@@ -111,8 +133,13 @@ export function CashDrawerReport({
                 return (
                   <tr key={shift.id}>
                     <td>
-                      <strong>{shift.registerName}</strong>
-                      <small className="insight-hint">{shift.branchName}</small>
+                      <strong>
+                        {shift.shiftNumber ? `#${shift.shiftNumber} · ` : ""}
+                        {shift.cashierName ?? shift.openedByName ?? "—"}
+                      </strong>
+                      <small className="insight-hint">
+                        {shift.registerName} · {shift.branchName}
+                      </small>
                     </td>
                     <td>
                       {formatDateTime(shift.openedAt, locale)}
@@ -129,7 +156,17 @@ export function CashDrawerReport({
                         ? money(shift.cashCustomerPaymentsMinor)
                         : "—"}
                     </td>
-                    <td>{shift.cashRefundsMinor ? `−${money(shift.cashRefundsMinor)}` : "—"}</td>
+                    <td>
+                      {shift.cashRefundsMinor ? `−${money(shift.cashRefundsMinor)}` : "—"}
+                      {shift.cashInMinor || shift.cashOutMinor ? (
+                        <small className="insight-hint">
+                          {t("drawer.report.moves", {
+                            in: money(shift.cashInMinor),
+                            out: money(shift.cashOutMinor),
+                          })}
+                        </small>
+                      ) : null}
+                    </td>
                     <td>
                       <strong>{money(shift.expectedCashMinor)}</strong>
                     </td>
@@ -142,6 +179,18 @@ export function CashDrawerReport({
                     <td>
                       <span className={`pill pill--${label.tone}`}>{label.text}</span>
                     </td>
+                    <td>
+                      {shift.status !== "open" ? (
+                        <button
+                          type="button"
+                          className="chip-button"
+                          disabled={printing || printingShift !== null}
+                          onClick={() => setPrintingShift(shift)}
+                        >
+                          {t("drawer.report.print")}
+                        </button>
+                      ) : null}
+                    </td>
                   </tr>
                 );
               })}
@@ -149,6 +198,11 @@ export function CashDrawerReport({
           </table>
         </div>
       )}
+      {printingShift ? (
+        <div ref={paperRef} hidden>
+          <BlocksPaper blocks={reportOf(printingShift)} />
+        </div>
+      ) : null}
     </div>
   );
 }

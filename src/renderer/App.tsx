@@ -1,6 +1,7 @@
 import type {
   CommerceClient,
   ManualDiscountInput,
+  PosApprovalResponse,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -39,6 +40,7 @@ import { OfflineCashier, syncLabel, waitingSyncCount } from "./offline/cashier";
 import { OfflineRunwayNote } from "./offline/OfflineRunwayNote";
 import { needsCommissioning } from "./offline/commissioning";
 import { shouldAutoRefreshOffline } from "./offline/runway";
+import { setBusinessDay } from "./business-day";
 import { CashDrawerGate } from "./cash-drawer/CashDrawerGate";
 import { AttendanceClock } from "./pos/AttendanceClock";
 import { TeamClock } from "./pos/TeamClock";
@@ -92,9 +94,12 @@ import type {
 import { NewBusiness } from "./setup/NewBusiness";
 import { ShopSetupScreen } from "./setup/ShopSetupScreen";
 import { useInstallationPhase } from "./setup/useInstallationPhase";
+import { LicenceBanner, LicenceGateScreen } from "./licence/LicenceGate";
+import { useLicence } from "./licence/useLicence";
 import { AppShell } from "./shell/AppShell";
 import { useI18n } from "./shell/i18n";
 import { Icons } from "./shell/icons";
+import { ApprovalDialog, discountNeedsApproval } from "./pos/ApprovalDialog";
 import { KeyShortcut } from "./shell/KeyShortcut";
 import { PlaceholderSection } from "./shell/PlaceholderSection";
 import { Select } from "./shell/Select";
@@ -223,6 +228,8 @@ function PosRoot() {
     }
   });
   const { phase, recheck } = useInstallationPhase(setupClient);
+  // SDK 0.72: the shop's licence. Unknown (null) while the server can't be reached.
+  const licence = useLicence(setupClient);
   // True from "create my business" until its owner has written down the recovery code.
   const [creating, setCreating] = useState(false);
   const setupTenantId = snapshot?.operator.tenantId ?? null;
@@ -250,6 +257,18 @@ function PosRoot() {
   if (setupClient && sessionLoaded) {
     if (phase === "checking")
       return <CenteredState title={t("setup.checkingTitle")} body={t("pos.state.restoringBody")} />;
+    // An installed shop with no valid key (for example a new computer): the activation screen, nothing else.
+    if (licence.status && !licence.status.activated && phase !== "new" && !creating)
+      return (
+        <LicenceGateScreen
+          client={setupClient}
+          status={licence.status}
+          onActivated={(next) => {
+            licence.setStatus(next);
+            recheck();
+          }}
+        />
+      );
     if (phase === "new" || creating)
       return (
         <NewBusiness
@@ -261,6 +280,7 @@ function PosRoot() {
           onReady={() => {
             setCreating(false);
             recheck();
+            licence.recheck();
           }}
           onExists={recheck}
         />
@@ -276,21 +296,30 @@ function PosRoot() {
       );
   }
   return (
-    <PosApplication
-      auth={{
-        isLoaded: sessionLoaded,
-        isSignedIn: snapshot !== null,
-        userId: snapshot?.operator.membershipId ?? null,
-        sessionId: snapshot?.expiresAt ?? null,
-        displayName: snapshot?.operator.displayName,
-        getToken: async () => (sessionBridge ? await sessionBridge.getToken() : null),
-        signOut,
-      }}
-      posSessionBridge={sessionBridge}
-      sessionOperator={operator}
-      onSignIn={signIn}
-      setupUnfinished={phase === "in_progress"}
-    />
+    <>
+      {setupClient ? (
+        <LicenceBanner
+          client={setupClient}
+          status={licence.status}
+          onActivated={(next) => licence.setStatus(next)}
+        />
+      ) : null}
+      <PosApplication
+        auth={{
+          isLoaded: sessionLoaded,
+          isSignedIn: snapshot !== null,
+          userId: snapshot?.operator.membershipId ?? null,
+          sessionId: snapshot?.expiresAt ?? null,
+          displayName: snapshot?.operator.displayName,
+          getToken: async () => (sessionBridge ? await sessionBridge.getToken() : null),
+          signOut,
+        }}
+        posSessionBridge={sessionBridge}
+        sessionOperator={operator}
+        onSignIn={signIn}
+        setupUnfinished={phase === "in_progress"}
+      />
+    </>
   );
 }
 
@@ -402,6 +431,10 @@ export function PosApplication({
   const [discountDraft, setDiscountDraft] = useState("");
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [manualDiscount, setManualDiscount] = useState<ManualDiscountInput | null>(null);
+  // SDK 0.71: a manager's approval for an instant discount over the cashier's limit, and one waiting for it.
+  const [discountApprovalId, setDiscountApprovalId] = useState<string | null>(null);
+  const [discountAwaitingApproval, setDiscountAwaitingApproval] =
+    useState<ManualDiscountInput | null>(null);
   const [quoteNonce, setQuoteNonce] = useState(0);
   const [priceConfirmationRequired, setPriceConfirmationRequired] = useState(false);
   const [priceChangedTotal, setPriceChangedTotal] = useState<number | null>(null);
@@ -626,6 +659,7 @@ export function PosApplication({
     setDiscountDraft("");
     setDiscountError(null);
     setManualDiscount(null);
+    setDiscountApprovalId(null);
     setPriceConfirmationRequired(false);
     setPriceChangedTotal(null);
     setPriceRefreshPending(false);
@@ -647,6 +681,7 @@ export function PosApplication({
     setAppliedCode(null);
     setDiscountDraft("");
     setManualDiscount(null);
+    setDiscountApprovalId(null);
     setSellingMode("offline");
   }, [quoteController]);
 
@@ -734,6 +769,12 @@ export function PosApplication({
         // Server-owned business identity for receipt rendering (SDK 0.14.0). Configuration, not a
         // historical sale snapshot; captured alongside the selling registers.
         setBusiness(context.business.tenant);
+        setBusinessDay({
+          startHour: context.business.tenant.businessDayStartHour,
+          ...(context.business.tenant.timezone
+            ? { timeZone: context.business.tenant.timezone }
+            : {}),
+        });
         const resolution = resolveRegisters(context);
         if (resolution.kind === "none") {
           setContextPhase("empty");
@@ -910,6 +951,12 @@ export function PosApplication({
       .getPosContext()
       .then((context) => {
         setBusiness(context.business.tenant);
+        setBusinessDay({
+          startHour: context.business.tenant.businessDayStartHour,
+          ...(context.business.tenant.timezone
+            ? { timeZone: context.business.tenant.timezone }
+            : {}),
+        });
         setBranchIdentities(
           Object.fromEntries(context.registers.map((item) => [item.registerId, item.branch])),
         );
@@ -1080,9 +1127,34 @@ export function PosApplication({
       setDiscountError(t("pos.discountTooBig"));
       return;
     }
+    if (
+      tenantClient &&
+      register &&
+      discountNeedsApproval({
+        isAdmin: operator === null || operator.role === "admin",
+        limitPercent: business?.cashierDiscountLimitPercent ?? 100,
+        discount: next,
+        basisMinor: quote?.totalMinor ?? 0,
+      })
+    ) {
+      setDiscountError(null);
+      setDiscountAwaitingApproval(next);
+      return;
+    }
+    acceptManualDiscount(next, null);
+  }
+
+  function acceptManualDiscount(next: ManualDiscountInput, approval: PosApprovalResponse | null) {
     invalidateIntent();
     setDiscountError(null);
     setManualDiscount(next);
+    setDiscountApprovalId(approval?.approvalId ?? null);
+    if (approval)
+      logActivity({
+        category: "sale",
+        action: "discount_approved",
+        description: `Instant discount approved by ${approval.approverName ?? "a manager"}`,
+      });
     logActivity({
       category: "sale",
       action: "manual_discount",
@@ -1096,6 +1168,7 @@ export function PosApplication({
   function removeManualDiscount() {
     invalidateIntent();
     setManualDiscount(null);
+    setDiscountApprovalId(null);
     setDiscountDraft("");
     setDiscountError(null);
   }
@@ -1145,6 +1218,7 @@ export function PosApplication({
       lines: cart.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
       ...(appliedCode ? { promotionCode: appliedCode } : {}),
       ...(manualDiscount ? { manualDiscount } : {}),
+      ...(manualDiscount && discountApprovalId ? { approvalId: discountApprovalId } : {}),
       ...(customer ? { customer } : {}),
       ...(amountPaidMinor !== undefined ? { amountPaidMinor } : {}),
     });
@@ -1329,7 +1403,7 @@ export function PosApplication({
                 registerName={register?.registerName}
                 branchName={register?.branchName}
                 renderShell={offlineShell(offlineOperator.displayName, leaveOffline)}
-                extraActions={drawer.endShiftButton}
+                trailingActions={drawer.endShiftButton}
               />
             )
           }
@@ -1411,7 +1485,7 @@ export function PosApplication({
               )}
               extraActions={
                 tenantClient && register ? (
-                  <>
+                  <div className="header-group">
                     <AttendanceClock
                       client={tenantClient}
                       branchId={register.branchId}
@@ -1430,12 +1504,10 @@ export function PosApplication({
                         offlineReady={offlineReadiness.ready}
                       />
                     ) : null}
-                    {drawer.endShiftButton}
-                  </>
-                ) : (
-                  drawer.endShiftButton
-                )
+                  </div>
+                ) : null
               }
+              trailingActions={drawer.endShiftButton}
             />
           )
         }
@@ -1596,54 +1668,58 @@ export function PosApplication({
   );
   const posHeaderActions = (
     <div className="operator-actions">
-      <AttendanceClock
-        client={tenantClient}
-        branchId={register.branchId}
-        disabled={returnLocked}
-        offline={typeof window === "undefined" ? undefined : window.offline}
-        networkOnline={syncStatus.networkOnline}
-        offlineReady={offlineReadiness.ready}
-      />
-      {capabilities.staff ? (
-        <TeamClock
+      <div className="header-group">
+        <AttendanceClock
           client={tenantClient}
-          tenantId={tenantId!}
           branchId={register.branchId}
           disabled={returnLocked}
           offline={typeof window === "undefined" ? undefined : window.offline}
           networkOnline={syncStatus.networkOnline}
           offlineReady={offlineReadiness.ready}
         />
-      ) : null}
-      {registers.length > 1 ? (
-        <Select
-          ariaLabel={t("pos.register")}
-          className="operator-actions__select"
-          value={register.registerId}
-          onChange={(value) => chooseRegister(value)}
-          disabled={locked || returnLocked}
-          options={registers.map((item) => ({
-            value: item.registerId,
-            label: item.registerName,
-          }))}
-        />
-      ) : null}
-      {offlineReadiness.ready ? (
+        {capabilities.staff ? (
+          <TeamClock
+            client={tenantClient}
+            tenantId={tenantId!}
+            branchId={register.branchId}
+            disabled={returnLocked}
+            offline={typeof window === "undefined" ? undefined : window.offline}
+            networkOnline={syncStatus.networkOnline}
+            offlineReady={offlineReadiness.ready}
+          />
+        ) : null}
+      </div>
+      <div className="header-group">
+        {registers.length > 1 ? (
+          <Select
+            ariaLabel={t("pos.register")}
+            className="operator-actions__select"
+            value={register.registerId}
+            onChange={(value) => chooseRegister(value)}
+            disabled={locked || returnLocked}
+            options={registers.map((item) => ({
+              value: item.registerId,
+              label: item.registerName,
+            }))}
+          />
+        ) : null}
+        {offlineReadiness.ready ? (
+          <button
+            className="button button--quiet"
+            onClick={switchToOffline}
+            disabled={locked || returnLocked}
+          >
+            {t("pos.workOffline")}
+          </button>
+        ) : null}
         <button
           className="button button--quiet"
-          onClick={switchToOffline}
-          disabled={locked || returnLocked}
+          disabled={returnLocked || submitting}
+          onClick={() => setShowReturns((value) => !value)}
         >
-          {t("pos.workOffline")}
+          {showReturns ? t("pos.closeReturns") : t("pos.returns")}
         </button>
-      ) : null}
-      <button
-        className="button button--quiet"
-        disabled={returnLocked || submitting}
-        onClick={() => setShowReturns((value) => !value)}
-      >
-        {showReturns ? t("pos.closeReturns") : t("pos.returns")}
-      </button>
+      </div>
     </div>
   );
 
@@ -1689,6 +1765,7 @@ export function PosApplication({
             getToken={auth.getToken}
             bridge={returnsBridge}
             offline={offlineBridge}
+            needsApproval={Boolean(business?.requireRefundApproval) && operator?.role !== "admin"}
           />
         </div>
       ) : null}
@@ -2168,6 +2245,32 @@ export function PosApplication({
               </kbd>
             ) : null}
           </button>
+          {discountAwaitingApproval && tenantClient && register ? (
+            <ApprovalDialog
+              client={tenantClient}
+              registerId={register.registerId}
+              kind="discount"
+              detail={
+                discountAwaitingApproval.kind === "percentage"
+                  ? t("mgrApproval.discountPercent", {
+                      percent: discountAwaitingApproval.percentBp / 100,
+                    })
+                  : t("mgrApproval.discountAmount", {
+                      amount: formatMoney(
+                        discountAwaitingApproval.amountMinor,
+                        register.sellingCurrency,
+                        locale,
+                      ),
+                    })
+              }
+              onApproved={(approval) => {
+                const next = discountAwaitingApproval;
+                setDiscountAwaitingApproval(null);
+                acceptManualDiscount(next, approval);
+              }}
+              onCancel={() => setDiscountAwaitingApproval(null)}
+            />
+          ) : null}
           {payOpen ? (
             <PayModal
               netMinor={netMinor}

@@ -16,9 +16,9 @@ import type { ReceiptBlock } from "./compose";
 import { paperIn, printPaperElement } from "./print";
 import { PrinterCard } from "./PrinterCard";
 import { receiptToEscPos } from "./raster";
-import { ReceiptPaper } from "./ReceiptPaper";
-import { composeReceipt } from "./compose";
-import { sampleSale } from "./sample";
+import { BlocksPaper } from "./ReceiptPaper";
+import { composeReceipt, composeShiftReport } from "./compose";
+import { sampleSale, sampleShift } from "./sample";
 
 type ToggleKey = {
   [Key in keyof ReceiptDesign]: ReceiptDesign[Key] extends boolean ? Key : never;
@@ -76,6 +76,8 @@ export function ReceiptPage({
   const [printer, setPrinter] = useState<PrinterConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // SDK 0.71: the preview shows a sale receipt or the end-of-shift report (same paper, same printer).
+  const [previewKind, setPreviewKind] = useState<"sale" | "shift">("sale");
   const previewRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef(identity?.receiptFooter ?? null);
 
@@ -123,6 +125,13 @@ export function ReceiptPage({
     receiptFooter: null,
     taxIdentifier: draft.taxIdentifier.trim() || null,
   };
+  const previewBlocks =
+    previewKind === "sale"
+      ? composeReceipt(sale, previewIdentity, design, { t, locale })
+      : composeShiftReport(sampleShift(locale.startsWith("ar")), previewIdentity, design, {
+          t,
+          locale,
+        });
 
   const save = async () => {
     setBusy(true);
@@ -168,7 +177,7 @@ export function ReceiptPage({
       return;
     }
     try {
-      const failure = await send(composeReceipt(sale, previewIdentity, design, { t, locale }));
+      const failure = await send(previewBlocks);
       if (failure) toast.error(t(`printer.fail.${failure}`));
       else toast.success(t("receiptPage.sampleSent"));
     } catch {
@@ -254,6 +263,33 @@ export function ReceiptPage({
                 </label>
               ))}
             </div>
+            <div className="receipt-settings__tax">
+              <label className="settings-check">
+                <input
+                  type="checkbox"
+                  checked={design.showTaxLines}
+                  data-testid="receipt-showTaxLines"
+                  onChange={(event) => setDesign({ showTaxLines: event.target.checked })}
+                />
+                <span>{t("receiptPage.showTaxLines")}</span>
+              </label>
+              {design.showTaxLines ? (
+                <label className="field">
+                  {t("receiptPage.taxRate")}
+                  <input
+                    inputMode="decimal"
+                    data-testid="receipt-taxRate"
+                    value={String(design.taxRatePercent)}
+                    onChange={(event) => {
+                      const value = Number(event.target.value.replace(",", "."));
+                      if (Number.isFinite(value) && value >= 0 && value <= 100)
+                        setDesign({ taxRatePercent: value });
+                    }}
+                  />
+                </label>
+              ) : null}
+              <p className="muted">{t("receiptPage.taxHint")}</p>
+            </div>
             <label className="settings-check receipt-settings__auto">
               <input
                 type="checkbox"
@@ -268,13 +304,27 @@ export function ReceiptPage({
 
         <aside className="receipt-settings__preview" ref={previewRef}>
           <p className="eyebrow">{t("receiptPage.preview")}</p>
-          <ReceiptPaper
-            sale={sale}
-            identity={previewIdentity}
-            design={design}
-            paper={printer?.width === 32 ? "58" : "80"}
-          />
-          <p className="muted">{t("receiptPage.previewNote")}</p>
+          <div className="cash-move-kind" role="radiogroup" aria-label={t("receiptPage.preview")}>
+            {(["sale", "shift"] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                role="radio"
+                aria-checked={previewKind === kind}
+                data-testid={`receipt-preview-${kind}`}
+                className={`category-chip${previewKind === kind ? " category-chip--active" : ""}`}
+                onClick={() => setPreviewKind(kind)}
+              >
+                {kind === "sale" ? t("receiptPage.previewSale") : t("receiptPage.previewShift")}
+              </button>
+            ))}
+          </div>
+          <BlocksPaper blocks={previewBlocks} paper={printer?.width === 32 ? "58" : "80"} />
+          <p className="muted">
+            {previewKind === "sale"
+              ? t("receiptPage.previewNote")
+              : t("receiptPage.previewShiftNote")}
+          </p>
         </aside>
       </div>
 

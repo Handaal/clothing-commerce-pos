@@ -4,11 +4,11 @@ Secure Electron cashier application with POS-native username/PIN login, connecte
 bounded emergency offline cash sales/synchronization. Main owns protected sessions, SQLite,
 durable commands and device signing; the Commerce API remains authoritative for business data.
 
-**Current local baseline: 2026-12-08, SDK 0.69.0.** Read
+**Current local baseline: 2026-12-09, SDK 0.72.0.** Read
 [current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
 follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
 is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/feat/pos-pin-provider/docs/platform/handover.md) is where a new collaborator
-starts. Work through SDK 0.69.0 (cash drawer) is pushed on `feat/pos-pin-login` (open PR #16). Nothing is merged, released, or production-accepted.
+starts. Work through SDK 0.69.0 (cash drawer) is merged into `main` (PR #16); 0.70.0 (shifts per cashier, business day) and 0.71.0 (cash in/out, shift report, manager approvals, backups and logs, tap sound, receipt VAT) are local and uncommitted. Nothing is released or production-accepted.
 
 ## Boundaries and ownership
 
@@ -32,13 +32,13 @@ require connectivity; optional cached-policy voucher support is a separate expli
 ## Technology and contract
 
 Electron, React, TypeScript, Vite, Vitest, ESLint, Prettier, electron-builder, and pnpm.
-The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.69.0**:
+The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.72.0**:
 
-- Artifact: `vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
-- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz`.
-- SHA-256: `235f55de476f3e1ff5a96ea5e0916ebeefb064942d2d89ddcc4575d59e739121`.
+- Artifact: `vendor/shifted-clothing-commerce-sdk-0.72.0.tgz`.
+- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.72.0.tgz`.
+- SHA-256: `4a504d8a3d2096cb63784aeb07613624af819f39ff8d990fbc2bcd94701ffc8d`.
 
-`tests/boundaries.test.ts` enforces the pin/hash. `0.69.0` supplies the till cash drawer shifts (count
+`tests/boundaries.test.ts` enforces the pin/hash. `0.72.0` adds the shop licence (machine code + activation key in setup, Settings → Licence, renewal banner; ADR-046 in the API repo); `0.71.0` adds cash in / out, shift numbers and the shift summary (the end-of-shift report prints), manager approvals for big discounts and returns, backups, clock out everyone, leave deductions and receipt VAT lines; `0.70.0` makes shifts per cashier and adds the business day start hour (shifts end with the business day; reports read business days); `0.69.0` supplies the till cash drawer shifts (count
 at the start and end of a shift, expected vs counted in Reports; see
 [current client work](docs/current-client-work.md#cash-drawer-count-per-shift-sdk-069)); `0.68.0` the storefront-control audit fixes
 (website-brand flag, product `storefrontStatus`, home-page version check, sign-up removal, sales never

@@ -21,6 +21,7 @@ import type {
   SuppliersReportResponse,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
+import { businessToday } from "../business-day";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
@@ -104,11 +105,13 @@ function isoDate(d: Date): string {
   ).padStart(2, "0")}`;
 }
 
+// The last 30 business days: before the business day start hour, "today" is still the day before.
 function defaultRange(): { start: string; end: string } {
-  const end = new Date();
-  const start = new Date();
+  const endIso = businessToday();
+  const end = new Date(`${endIso}T12:00:00`);
+  const start = new Date(end);
   start.setDate(start.getDate() - 29);
-  return { start: isoDate(start), end: isoDate(end) };
+  return { start: isoDate(start), end: endIso };
 }
 
 const fmtDate = (iso: string | null | undefined, locale: string): string => formatDate(iso, locale);

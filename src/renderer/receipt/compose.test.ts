@@ -2,9 +2,15 @@ import { ReceiptDesignSchema } from "@shifted/clothing-commerce-sdk";
 import { describe, expect, it } from "vitest";
 
 import type { ReceiptIdentity } from "../pos/receipt-identity";
-import { composeReceipt, type ReceiptBlock, type ReceiptSale } from "./compose";
+import {
+  composeReceipt,
+  composeShiftReport,
+  vatIncluded,
+  type ReceiptBlock,
+  type ReceiptSale,
+} from "./compose";
 import { encodeEscPos, textDirection, wrapText } from "./raster";
-import { sampleSale } from "./sample";
+import { sampleSale, sampleShift } from "./sample";
 
 const identity = {
   businessName: "Zee",
@@ -104,5 +110,30 @@ describe("thermal raster", () => {
     expect(bytes.slice(0, 2)).toEqual([0x1b, 0x40]);
     expect(bytes.slice(5, 14)).toEqual([0x1d, 0x76, 0x30, 0, 1, 0, 1, 0, 0b1000_0000]);
     expect(bytes.slice(-4)).toEqual([0x1d, 0x56, 66, 0]);
+  });
+});
+
+describe("VAT lines and the end-of-shift report (SDK 0.71)", () => {
+  it("shows the VAT inside the total only when the design asks for it", () => {
+    const sale = sampleSale(false);
+    expect(textOf(compose(sale)).some((line) => line.startsWith("receipt.taxLabel"))).toBe(false);
+    const lines = textOf(compose(sale, { showTaxLines: true, taxRatePercent: 14 }));
+    // 1,400.00 including 14 % VAT: 171.93 VAT, 1,228.07 before VAT.
+    expect(lines).toContain("receipt.taxLabel=171.93");
+    expect(lines).toContain("receipt.beforeTaxLabel=1,228.07");
+    expect(vatIncluded(140_000, ReceiptDesignSchema.parse({ showTaxLines: true }))).toBeNull();
+  });
+
+  it("prints the shift's sales, cash and moves", () => {
+    const lines = textOf(
+      composeShiftReport(sampleShift(false), identity, ReceiptDesignSchema.parse({}), env),
+    );
+    expect(lines).toContain("shiftReport.number=#42");
+    expect(lines).toContain("shiftReport.salesTotal=4,200.00");
+    expect(lines).toContain("shiftReport.net=4,050.00");
+    expect(lines).toContain("shiftReport.cashOut=⁦-200.00⁩");
+    expect(lines).toContain("shiftReport.expected=2,850.00");
+    expect(lines).toContain("shiftReport.short=⁦-5.00⁩");
+    expect(lines.some((line) => line.startsWith("shiftReport.out · Shop expense"))).toBe(true);
   });
 });

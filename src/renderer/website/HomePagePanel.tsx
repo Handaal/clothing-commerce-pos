@@ -23,6 +23,7 @@ import {
   type StorefrontContentErrors,
   type StorefrontContentForm,
 } from "./content-form";
+import { ArabicTextFields, type ArabicTextClient } from "./ArabicTextFields";
 import { describeWebsiteError } from "./errors";
 import { HeroProductSection } from "./HeroProductSection";
 import { ItemPicker } from "./ItemPicker";
@@ -36,7 +37,9 @@ export type HomePageClient = Pick<
   | "listProducts"
   | "listCollections"
   | "listProductMedia"
->;
+> &
+  // SDK 0.73: Arabic text for the website (optional so narrow fakes still fit).
+  Partial<ArabicTextClient>;
 
 type CollectionItem = CollectionListResponse["collections"][number];
 type HeroContentType = CreateStorefrontHeroImageIntentRequest["contentType"];
@@ -473,6 +476,14 @@ function HomePageEditor({
           ) : null}
         </div>
       </section>
+
+      {typeof client.listStorefrontTranslations === "function" ? (
+        <section className="staff-card">
+          <div className="settings-grid">
+            <ArabicTextFields client={client} entityType="home" entityId="home" />
+          </div>
+        </section>
+      ) : null}
 
       <section className="staff-card">
         <div className="staff-card__head">

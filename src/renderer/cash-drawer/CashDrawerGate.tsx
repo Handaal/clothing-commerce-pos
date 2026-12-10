@@ -1,20 +1,48 @@
 import type { CashShift, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
-import type { CashDrawerBridge, LocalCashShift } from "../../shared/cash-drawer";
+import type {
+  CashDrawerBridge,
+  CashMovementKind,
+  LocalCashMovement,
+  LocalCashShift,
+} from "../../shared/cash-drawer";
+import { businessDayEnd } from "../business-day";
 import { formatDateTime } from "../format";
 import { currencySymbol, formatMoney, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
 import { useModalA11y } from "../shell/useModalA11y";
+import { cachedReceiptIdentity, receiptDesignOf } from "../pos/receipt-identity";
+import { composeShiftReport } from "../receipt/compose";
+import { usePrintReceipt } from "../receipt/print";
+import { BlocksPaper } from "../receipt/ReceiptPaper";
 import { adoptServerShift, serverView, syncCashDrawer } from "./sync";
 
-// The till cash drawer count. Before the first sale of a shift the cashier counts the cash in the drawer
-// (the gate shows `openScreen` in place of the selling screen until they do); "End shift" asks them to
-// count it again and then shows whether it matches what should be there. Counts are saved on the till
-// first, so this works offline, and sent to the API whenever there is a connection. The expected amount
-// is only shown after the count is entered (a blind count), so the count is honest.
+// The cashier's cash drawer count. A shift belongs to the signed-in cashier (like the Modar cafe POS):
+// before their first sale the cashier counts the cash in the drawer (the gate shows `openScreen` in place of
+// the selling screen until they do); "End shift" asks them to count it again and then shows whether it
+// matches what should be there. A shift must end with its business day: once that day is over the selling
+// screen is replaced until the cashier counts and ends the shift. Counts are saved on the till first, so
+// this works offline, and sent to the API whenever there is a connection. The expected amount is only shown
+// after the count is entered (a blind count), so the count is honest.
 
 const SYNC_EVERY_MS = 30_000;
+const CLOCK_EVERY_MS = 30_000;
+
+/** When the shift's business day ends: the server's answer when it has one, else worked out here. */
+export function shiftDayEnd(shift: LocalCashShift): Date {
+  const server = serverView(shift);
+  if (server?.businessDayEndsAt) return new Date(server.businessDayEndsAt);
+  return businessDayEnd(new Date(shift.openedAt));
+}
 
 export interface CashDrawerOperator {
   readonly membershipId: string | null;
@@ -73,7 +101,13 @@ export function CashDrawerGate({
   const [lastClosed, setLastClosed] = useState<LocalCashShift | null>(null);
   const [waiting, setWaiting] = useState(0);
   const [closing, setClosing] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const syncing = useRef(false);
+  const cashier = useMemo(
+    () => ({ membershipId: operator.membershipId, name: operator.name }),
+    [operator.membershipId, operator.name],
+  );
   const money = useCallback(
     (minor: number) => formatMoney(minor, currency, locale),
     [currency, locale],
@@ -82,9 +116,9 @@ export function CashDrawerGate({
   const refresh = useCallback(async () => {
     if (!bridge || !registerId) return;
     try {
-      let current = await bridge.current(registerId);
+      let current = await bridge.current(cashier);
       if (!current && client && online)
-        current = await adoptServerShift(bridge, client, registerId).catch(() => null);
+        current = await adoptServerShift(bridge, client, registerId, cashier).catch(() => null);
       const [recent, pending] = await Promise.all([bridge.recent(registerId, 5), bridge.pending()]);
       setShift(current);
       setLastClosed(recent.find((item) => item.closedAt !== null) ?? null);
@@ -93,7 +127,7 @@ export function CashDrawerGate({
     } catch {
       setPhase("error");
     }
-  }, [bridge, registerId, client, online]);
+  }, [bridge, registerId, client, online, cashier]);
 
   const sync = useCallback(async () => {
     if (!bridge || !client || !online || syncing.current) return;
@@ -113,6 +147,12 @@ export function CashDrawerGate({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial read of the till's saved shift
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    // The end-of-day check runs on the till's clock, online or not.
+    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!bridge || !client || !online) return;
@@ -156,19 +196,47 @@ export function CashDrawerGate({
       </>
     );
 
+  const dayEnd = shift ? shiftDayEnd(shift) : null;
+  const dayOver = dayEnd !== null && now >= dayEnd.getTime();
+
   const endShiftButton = shift ? (
-    <button
-      type="button"
-      className="button button--quiet"
-      aria-label={t("drawer.endShiftAria")}
-      disabled={disabled}
-      onClick={() => setClosing(true)}
-    >
-      {t("drawer.endShift")}
-    </button>
+    <div className="header-group header-group--drawer">
+      <button
+        type="button"
+        className="button button--quiet"
+        disabled={disabled || dayOver}
+        onClick={() => setMoving(true)}
+      >
+        {t("drawer.move.button")}
+      </button>
+      <button
+        type="button"
+        className="button button--quiet"
+        aria-label={t("drawer.endShiftAria")}
+        disabled={disabled}
+        onClick={() => setClosing(true)}
+      >
+        {t("drawer.endShift")}
+      </button>
+    </div>
   ) : null;
 
-  const openScreen = shift ? null : (
+  const openScreen = shift ? (
+    dayOver ? (
+      <div className="cash-drawer-open" role="alert">
+        <h2>{t("drawer.dayOverTitle")}</h2>
+        <p className="muted">
+          {t("drawer.dayOverBody", {
+            name: shift.openedByName,
+            time: formatDateTime(dayEnd!.toISOString(), locale),
+          })}
+        </p>
+        <button type="button" className="button" onClick={() => setClosing(true)}>
+          {t("drawer.dayOverButton")}
+        </button>
+      </div>
+    ) : null
+  ) : (
     <OpenDrawerForm
       bridge={bridge}
       registerId={registerId}
@@ -186,6 +254,17 @@ export function CashDrawerGate({
   return (
     <>
       {children({ openScreen, endShiftButton, shift })}
+      {moving && shift ? (
+        <CashMoveDialog
+          bridge={bridge}
+          shift={shift}
+          currency={currency}
+          operator={operator}
+          money={money}
+          onSaved={() => void sync()}
+          onClose={() => setMoving(false)}
+        />
+      ) : null}
       {closing && shift ? (
         <CloseDrawerDialog
           bridge={bridge}
@@ -194,6 +273,9 @@ export function CashDrawerGate({
           operator={operator}
           canSend={Boolean(client && online)}
           send={sync}
+          clockOutAll={
+            client && online ? async () => (await client.clockOutAll({})).items.length : null
+          }
           onFinished={() => {
             setClosing(false);
             void refresh();
@@ -257,8 +339,13 @@ function OpenDrawerForm({
 
   return (
     <form className="cash-drawer-open" onSubmit={(event) => void submit(event)}>
-      <h2>{t("drawer.openTitle")}</h2>
+      <h2>{t("drawer.openTitle", { name: operator.name })}</h2>
       <p className="muted">{t("drawer.openBody")}</p>
+      <p className="insight-hint">
+        {t("drawer.dayEndsAt", {
+          time: formatDateTime(businessDayEnd(new Date()).toISOString(), locale),
+        })}
+      </p>
       {lastClosed?.countedCashMinor !== null && lastClosed?.countedCashMinor !== undefined ? (
         <p className="insight-hint">
           {t("drawer.lastClose", {
@@ -311,6 +398,7 @@ function CloseDrawerDialog({
   operator,
   canSend,
   send,
+  clockOutAll,
   onFinished,
   onCancel,
   money,
@@ -321,6 +409,8 @@ function CloseDrawerDialog({
   operator: CashDrawerOperator;
   canSend: boolean;
   send: () => Promise<void>;
+  /** Clocks out everyone still clocked in; null when there is no connection. Returns how many. */
+  clockOutAll: (() => Promise<number>) | null;
   onFinished: () => void;
   onCancel: () => void;
   money: (minor: number) => string;
@@ -333,6 +423,12 @@ function CloseDrawerDialog({
   const [result, setResult] = useState<{ local: LocalCashShift; server: CashShift | null } | null>(
     null,
   );
+  const [clockOutEveryone, setClockOutEveryone] = useState(false);
+  const [clockedOut, setClockedOut] = useState<number | null>(null);
+  const { printing, printBlocks } = usePrintReceipt();
+  const reportRef = useRef<HTMLDivElement>(null);
+  const identity = useMemo(() => cachedReceiptIdentity(), []);
+  const design = receiptDesignOf(identity);
   const dialogRef = useModalA11y<HTMLFormElement>(() =>
     result ? onFinished() : busy ? undefined : onCancel(),
   );
@@ -364,6 +460,13 @@ function CloseDrawerDialog({
         (await bridge.recent(shift.registerId, 5)).find((item) => item.id === shift.id) ?? closed;
       const server = latest.closeSyncedAt ? serverView(latest) : null;
       setResult({ local: latest, server });
+      if (clockOutEveryone && clockOutAll) setClockedOut(await clockOutAll().catch(() => null));
+      // Print the end-of-shift report straight away when this till has a receipt printer.
+      if (server) {
+        const printer = await window.printing?.getPrinter().catch(() => null);
+        if (printer?.enabled)
+          void printBlocks({ blocks: composeShiftReport(server, identity, design, { t, locale }) });
+      }
     } catch {
       setError(t("drawer.saveFailed"));
     } finally {
@@ -415,6 +518,18 @@ function CloseDrawerDialog({
                   <dd>− {money(server.cashRefundsMinor)}</dd>
                 </>
               ) : null}
+              {server.cashInMinor ? (
+                <>
+                  <dt>{t("drawer.move.in")}</dt>
+                  <dd>+ {money(server.cashInMinor)}</dd>
+                </>
+              ) : null}
+              {server.cashOutMinor ? (
+                <>
+                  <dt>{t("drawer.move.out")}</dt>
+                  <dd>− {money(server.cashOutMinor)}</dd>
+                </>
+              ) : null}
               <dt>{t("drawer.expected")}</dt>
               <dd>
                 <strong>{money(server.expectedCashMinor)}</strong>
@@ -463,8 +578,30 @@ function CloseDrawerDialog({
                 onChange={(event) => setNote(event.target.value)}
               />
             </label>
+            {clockOutAll ? (
+              <label className="field settings-check">
+                <input
+                  type="checkbox"
+                  checked={clockOutEveryone}
+                  disabled={busy}
+                  onChange={(event) => setClockOutEveryone(event.target.checked)}
+                />
+                <span>{t("drawer.clockOutAll")}</span>
+              </label>
+            ) : null}
           </>
         )}
+        {result && clockedOut !== null ? (
+          <p className="insight-hint" role="status">
+            {t("drawer.clockedOut", { count: clockedOut })}
+          </p>
+        ) : null}
+        {result && !server ? <p className="insight-hint">{t("drawer.reportLater")}</p> : null}
+        {server ? (
+          <div ref={reportRef} hidden>
+            <BlocksPaper blocks={composeShiftReport(server, identity, design, { t, locale })} />
+          </div>
+        ) : null}
         {error ? (
           <p className="notice notice--error" role="alert">
             {error}
@@ -472,9 +609,26 @@ function CloseDrawerDialog({
         ) : null}
         <div className="cash-drawer-close__actions">
           {result ? (
-            <button type="submit" className="button">
-              {t("drawer.done")}
-            </button>
+            <>
+              {server ? (
+                <button
+                  type="button"
+                  className="button button--quiet"
+                  disabled={printing}
+                  onClick={() =>
+                    void printBlocks({
+                      blocks: composeShiftReport(server, identity, design, { t, locale }),
+                      paper: reportRef.current?.querySelector<HTMLElement>(".receipt-paper"),
+                    })
+                  }
+                >
+                  {t("drawer.printReport")}
+                </button>
+              ) : null}
+              <button type="submit" className="button">
+                {t("drawer.done")}
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -494,6 +648,181 @@ function CloseDrawerDialog({
               </button>
             </>
           )}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+const MOVE_REASONS: Record<CashMovementKind, readonly string[]> = {
+  in: ["drawer.move.reason.change", "drawer.move.reason.float"],
+  out: ["drawer.move.reason.expense", "drawer.move.reason.bank", "drawer.move.reason.supplier"],
+};
+
+/** Cash in / cash out during the shift (like Modar's Cash In / Cash Out), saved on the till first. */
+function CashMoveDialog({
+  bridge,
+  shift,
+  currency,
+  operator,
+  money,
+  onSaved,
+  onClose,
+}: {
+  bridge: CashDrawerBridge;
+  shift: LocalCashShift;
+  currency: string;
+  operator: CashDrawerOperator;
+  money: (minor: number) => string;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const [kind, setKind] = useState<CashMovementKind>("out");
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [moves, setMoves] = useState<readonly LocalCashMovement[]>([]);
+  const dialogRef = useModalA11y<HTMLFormElement>(() => (busy ? undefined : onClose()));
+  const minor = parseMajorToMinor(amount);
+
+  const load = useCallback(async () => {
+    setMoves(await bridge.movements(shift.id).catch(() => []));
+  }, [bridge, shift.id]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read the shift's saved moves
+    void load();
+  }, [load]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (minor === null || minor < 1) {
+      setError(t("drawer.invalidAmount"));
+      return;
+    }
+    if (!reason.trim()) {
+      setError(t("drawer.move.reasonRequired"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await bridge.recordMovement({
+        shiftId: shift.id,
+        registerId: shift.registerId,
+        kind,
+        amountMinor: minor,
+        reason: reason.trim(),
+        operatorMembershipId: operator.membershipId,
+        operatorName: operator.name,
+      });
+      setAmount("");
+      setReason("");
+      await load();
+      onSaved();
+    } catch {
+      setError(t("drawer.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("drawer.move.title")}
+    >
+      <form
+        className="modal-card cash-drawer-close"
+        ref={dialogRef}
+        onSubmit={(event) => void submit(event)}
+      >
+        <div className="variant-dialog__head">
+          <h3>{t("drawer.move.title")}</h3>
+        </div>
+        <div className="cash-move-kind" role="radiogroup" aria-label={t("drawer.move.title")}>
+          {(["in", "out"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={kind === value}
+              className={`category-chip${kind === value ? " category-chip--active" : ""}`}
+              onClick={() => setKind(value)}
+            >
+              {value === "in" ? t("drawer.move.in") : t("drawer.move.out")}
+            </button>
+          ))}
+        </div>
+        <p className="insight-hint">
+          {kind === "in" ? t("drawer.move.inHint") : t("drawer.move.outHint")}
+        </p>
+        <label className="field">
+          <span>{t("drawer.move.amount", { symbol: currencySymbol(currency, locale) })}</span>
+          <input
+            autoFocus
+            inputMode="decimal"
+            placeholder="0.00"
+            value={amount}
+            disabled={busy}
+            onChange={(event) => setAmount(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>{t("drawer.move.reason")}</span>
+          <input
+            value={reason}
+            maxLength={200}
+            disabled={busy}
+            list="cash-move-reasons"
+            onChange={(event) => setReason(event.target.value)}
+          />
+          <datalist id="cash-move-reasons">
+            {MOVE_REASONS[kind].map((key) => (
+              <option key={key} value={t(key)} />
+            ))}
+          </datalist>
+        </label>
+        {error ? (
+          <p className="notice notice--error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {moves.length > 0 ? (
+          <ul className="cash-move-list" aria-label={t("drawer.move.list")}>
+            {moves.map((move) => (
+              <li key={move.id}>
+                <span className={`pill pill--${move.kind === "in" ? "good" : "warn"}`}>
+                  {move.kind === "in" ? t("drawer.move.in") : t("drawer.move.out")}
+                </span>{" "}
+                <strong>{money(move.amountMinor)}</strong> · {move.reason} ·{" "}
+                <span className="muted">{formatDateTime(move.occurredAt, locale)}</span>
+                {move.lastSyncError ? (
+                  <span className="notice notice--warning">
+                    {" "}
+                    {t("drawer.syncError", { message: move.lastSyncError })}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="cash-drawer-close__actions">
+          <button type="button" className="button button--quiet" disabled={busy} onClick={onClose}>
+            {t("drawer.done")}
+          </button>
+          <button type="submit" className="button" disabled={busy || minor === null}>
+            {busy
+              ? t("drawer.saving")
+              : minor === null
+                ? t("drawer.move.save")
+                : kind === "in"
+                  ? t("drawer.move.saveIn", { amount: money(minor) })
+                  : t("drawer.move.saveOut", { amount: money(minor) })}
+          </button>
         </div>
       </form>
     </div>

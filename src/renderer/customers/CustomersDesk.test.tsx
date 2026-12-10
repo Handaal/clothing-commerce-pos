@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
+import { rowMenuItem } from "../shell/rowMenuTesting";
 import { CustomersDesk } from "./CustomersDesk";
 
 afterEach(cleanup);
@@ -132,7 +133,14 @@ describe("CustomersDesk balances", () => {
     expect(whatsApp.getAttribute("href")).toMatch(/^https:\/\/wa\.me\/201029196012\?text=/);
     expect(screen.getByText("Instapay")).toBeTruthy();
 
-    fireEvent.click(within(reminders).getByRole("button", { name: "Mark done" }));
+    fireEvent.click(
+      rowMenuItem(
+        Array.from(reminders.querySelectorAll("li")).find((li) =>
+          li.querySelector(".row-action--trigger"),
+        )!,
+        "Mark done",
+      ),
+    );
     await waitFor(() =>
       expect(client.updateCustomerReminder).toHaveBeenCalledWith(
         expect.objectContaining({ status: "done" }),

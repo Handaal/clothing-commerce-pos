@@ -213,7 +213,10 @@ export class ConnectedSaleService implements SalesBridge {
         return {
           kind: "forbidden",
           code: http.code,
-          message: "You are not authorized to perform this action.",
+          message:
+            http.code === "LICENSE_REQUIRED" || http.code === "LICENSE_EXPIRED"
+              ? http.message
+              : "You are not authorized to perform this action.",
           authoritativeTotalMinor: null,
           uncertain: false,
         };

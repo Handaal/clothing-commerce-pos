@@ -13,18 +13,18 @@ function sourceFiles(directory: string): string[] {
 }
 
 describe("packaged SDK and renderer boundaries", () => {
-  it("locks the verified SDK 0.69.0 artifact", () => {
+  it("locks the verified SDK 0.75.0 artifact", () => {
     const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
     expect(packageJson.dependencies["@shifted/clothing-commerce-sdk"]).toBe(
-      "file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz",
+      "file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz",
     );
     const artifact = readFileSync(
-      path.join(root, "vendor", "shifted-clothing-commerce-sdk-0.69.0.tgz"),
+      path.join(root, "vendor", "shifted-clothing-commerce-sdk-0.75.0.tgz"),
     );
     expect(createHash("sha256").update(artifact).digest("hex")).toBe(
-      "235f55de476f3e1ff5a96ea5e0916ebeefb064942d2d89ddcc4575d59e739121",
+      "b2680ce892c4a23f85b789fba6928b6baa51210c07af365f3d8dc5ce468939c1",
     );
   });
 

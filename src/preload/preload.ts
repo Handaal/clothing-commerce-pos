@@ -4,9 +4,11 @@ import type { ActivityBridge, ActivityEventInput, ActivityListQuery } from "../s
 import type {
   AdoptCashShiftInput,
   CashDrawerBridge,
+  CashDrawerCashier,
   CashDrawerSyncPhase,
   CloseCashShiftInput,
   OpenCashShiftInput,
+  RecordCashMovementInput,
 } from "../shared/cash-drawer";
 import type {
   OfflineAttendanceEventInput,
@@ -90,20 +92,23 @@ export interface ViewBridge {
   // save dialog and the disk write.
   readonly saveExport: (request: {
     fileName: string;
-    kind: "pdf" | "xlsx";
+    kind: "pdf" | "xlsx" | "json";
     bytes: Uint8Array;
   }) => Promise<{ saved: boolean; filePath?: string }>;
+  // Pick a folder (Settings → Backups); null when cancelled.
+  readonly chooseFolder: () => Promise<string | null>;
 }
 
 const viewBridge: ViewBridge = Object.freeze({
-  saveExport: (request: { fileName: string; kind: "pdf" | "xlsx"; bytes: Uint8Array }) =>
+  saveExport: (request: { fileName: string; kind: "pdf" | "xlsx" | "json"; bytes: Uint8Array }) =>
     ipcRenderer.invoke("view:save-export", {
       fileName: String(request.fileName),
-      kind: request.kind === "xlsx" ? "xlsx" : "pdf",
+      kind: request.kind === "xlsx" ? "xlsx" : request.kind === "json" ? "json" : "pdf",
       bytes: request.bytes instanceof Uint8Array ? request.bytes : new Uint8Array(0),
     }) as Promise<{ saved: boolean; filePath?: string }>,
   setNativeTheme: (theme: "light" | "dark") =>
     ipcRenderer.invoke("view:set-native-theme", theme) as Promise<void>,
+  chooseFolder: () => ipcRenderer.invoke("view:choose-folder") as Promise<string | null>,
   setZoom: (factor: number) => {
     try {
       webFrame.setZoomFactor(factor);
@@ -231,10 +236,15 @@ const CASH_DRAWER_IPC_CHANNELS = Object.freeze({
   recent: "cash-drawer:recent",
   markSynced: "cash-drawer:mark-synced",
   recordSyncError: "cash-drawer:record-sync-error",
+  recordMovement: "cash-drawer:record-movement",
+  movements: "cash-drawer:movements",
+  markMovementSynced: "cash-drawer:mark-movement-synced",
+  recordMovementError: "cash-drawer:record-movement-error",
 });
 
 const cashDrawerBridge: CashDrawerBridge = Object.freeze({
-  current: (registerId: string) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.current, registerId),
+  current: (cashier: CashDrawerCashier) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.current, cashier),
   open: (input: OpenCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.open, input),
   close: (input: CloseCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.close, input),
   adopt: (input: AdoptCashShiftInput) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.adopt, input),
@@ -245,6 +255,13 @@ const cashDrawerBridge: CashDrawerBridge = Object.freeze({
     ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.markSynced, id, phase, serverJson),
   recordSyncError: (id: string, message: string) =>
     ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recordSyncError, id, message),
+  recordMovement: (input: RecordCashMovementInput) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recordMovement, input),
+  movements: (shiftId: string) => ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.movements, shiftId),
+  markMovementSynced: (id: string, serverJson: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.markMovementSynced, id, serverJson),
+  recordMovementError: (id: string, message: string) =>
+    ipcRenderer.invoke(CASH_DRAWER_IPC_CHANNELS.recordMovementError, id, message),
 });
 contextBridge.exposeInMainWorld("cashDrawer", cashDrawerBridge);
 

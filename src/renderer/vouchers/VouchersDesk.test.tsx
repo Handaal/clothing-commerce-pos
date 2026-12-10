@@ -4,6 +4,7 @@ import type { TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
+import { queryRowMenuItem, rowMenuItem } from "../shell/rowMenuTesting";
 import { ToastProvider } from "../shell/Toast";
 import { VouchersDesk } from "./VouchersDesk";
 
@@ -60,9 +61,9 @@ const card = async (code: string) =>
 describe("VouchersDesk delete", () => {
   it("offers Delete only on inactive vouchers and deletes after confirmation", async () => {
     const { deletePromotion } = setup();
-    expect(within(await card("SUMMER10")).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(queryRowMenuItem(await card("SUMMER10"), "Delete")).toBeNull();
 
-    fireEvent.click(within(await card("OLD5")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(rowMenuItem(await card("OLD5"), "Delete"));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Delete voucher OLD5?");
     expect(deletePromotion).not.toHaveBeenCalled();
@@ -75,7 +76,7 @@ describe("VouchersDesk delete", () => {
 
   it("cancelling the confirmation deletes nothing", async () => {
     const { deletePromotion } = setup();
-    fireEvent.click(within(await card("OLD5")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(rowMenuItem(await card("OLD5"), "Delete"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deletePromotion).not.toHaveBeenCalled();
@@ -83,7 +84,7 @@ describe("VouchersDesk delete", () => {
 
   it("voucher details no longer show the technical API note", async () => {
     setup();
-    fireEvent.click(within(await card("OLD5")).getByRole("button", { name: "Details" }));
+    fireEvent.click(rowMenuItem(await card("OLD5"), "Details"));
     expect(screen.getByRole("dialog").textContent).not.toMatch(
       /promotions API|redemption history/i,
     );

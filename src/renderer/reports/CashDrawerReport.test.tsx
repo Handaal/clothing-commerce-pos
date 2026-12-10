@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { CashDrawerBridge } from "../../shared/cash-drawer";
 import { I18nProvider } from "../shell/i18n";
+import { ToastProvider } from "../shell/Toast";
 import { CashDrawerReport } from "./CashDrawerReport";
 
 afterEach(cleanup);
@@ -18,6 +19,7 @@ function shift(id: string, patch: Partial<CashShift>): CashShift {
     branchName: "Main",
     currency: "EGP",
     status: "closed",
+    overdue: false,
     openedAt: "2026-12-08T09:00:00.000Z",
     openedByMembershipId: "2a000012-0000-4000-8000-000000000002",
     openedByName: "Mona",
@@ -34,6 +36,9 @@ function shift(id: string, patch: Partial<CashShift>): CashShift {
     cashRefundsMinor: 0,
     expectedCashMinor: 75_000,
     differenceMinor: 0,
+    cashInMinor: 0,
+    cashOutMinor: 0,
+    movements: [],
     ...patch,
   };
 }
@@ -73,7 +78,9 @@ describe("cash drawer report", () => {
     const bridge = { pending: async () => [{}] } as unknown as CashDrawerBridge;
     render(
       <I18nProvider>
-        <CashDrawerReport data={data} bridge={bridge} />
+        <ToastProvider>
+          <CashDrawerReport data={data} bridge={bridge} />
+        </ToastProvider>
       </I18nProvider>,
     );
     expect(screen.getAllByText("Matches")).toHaveLength(1);
@@ -89,7 +96,9 @@ describe("cash drawer report", () => {
   it("says so when no shift started in the period", () => {
     render(
       <I18nProvider>
-        <CashDrawerReport data={{ ...data, shifts: [] }} />
+        <ToastProvider>
+          <CashDrawerReport data={{ ...data, shifts: [] }} />
+        </ToastProvider>
       </I18nProvider>,
     );
     expect(screen.getByText("No shifts started in this period.")).toBeTruthy();

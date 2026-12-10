@@ -1,9 +1,9 @@
 /** File types the export bridge may save. */
-export type ExportFileKind = "pdf" | "xlsx";
+export type ExportFileKind = "pdf" | "xlsx" | "json";
 
 /**
  * A safe file name: no path separators or reserved characters, always ending in the kind's
- * extension (`.pdf` or `.xlsx`).
+ * extension (`.pdf`, `.xlsx` or `.json`).
  */
 export function safeExportFileName(value: unknown, kind: ExportFileKind): string {
   const raw = typeof value === "string" ? value : "";

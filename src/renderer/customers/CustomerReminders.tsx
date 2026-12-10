@@ -11,6 +11,8 @@ import { formatDate, formatDateTime } from "../format";
 import { formatMoney } from "../money";
 import { DatePicker } from "../shell/DatePicker";
 import { useI18n } from "../shell/i18n";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 
 /** Today's date (local) as YYYY-MM-DD, plus `days`. */
 export function localIsoDate(days = 0): string {
@@ -209,37 +211,37 @@ export function CustomerReminders({
                 ) : null}
               </div>
               <div className="customer-reminders__row-actions">
-                <button
-                  type="button"
-                  className="row-action"
+                <RowMenu
                   disabled={busy}
-                  onClick={() =>
-                    run(() =>
-                      client.updateCustomerReminder({
-                        reminderId: reminder.id,
-                        idempotencyKey: crypto.randomUUID(),
-                        status: "done",
-                      }),
-                    )
-                  }
-                >
-                  {t("customers.markDone")}
-                </button>
-                <button
-                  type="button"
-                  className="row-action"
-                  disabled={busy}
-                  onClick={() =>
-                    run(() =>
-                      client.deleteCustomerReminder({
-                        reminderId: reminder.id,
-                        idempotencyKey: crypto.randomUUID(),
-                      }),
-                    )
-                  }
-                >
-                  {t("customers.deleteReminder")}
-                </button>
+                  items={[
+                    {
+                      key: "done",
+                      label: t("customers.markDone"),
+                      icon: <Icons.sync />,
+                      onSelect: () =>
+                        void run(() =>
+                          client.updateCustomerReminder({
+                            reminderId: reminder.id,
+                            idempotencyKey: crypto.randomUUID(),
+                            status: "done",
+                          }),
+                        ),
+                    },
+                    {
+                      key: "delete",
+                      label: t("customers.deleteReminder"),
+                      icon: <Icons.trash />,
+                      danger: true,
+                      onSelect: () =>
+                        void run(() =>
+                          client.deleteCustomerReminder({
+                            reminderId: reminder.id,
+                            idempotencyKey: crypto.randomUUID(),
+                          }),
+                        ),
+                    },
+                  ]}
+                />
               </div>
             </li>
           ))}

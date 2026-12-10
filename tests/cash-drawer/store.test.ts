@@ -13,6 +13,8 @@ import { LocalDatabase } from "../../src/main/offline/database";
 const REGISTER = "4b000000-0000-4000-8000-000000000001";
 const OTHER_REGISTER = "4b000000-0000-4000-8000-000000000002";
 const MEMBER = "2a000012-0000-4000-8000-000000000002";
+const OTHER_MEMBER = "2a000012-0000-4000-8000-000000000003";
+const MONA = { membershipId: MEMBER, name: "Mona" };
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -45,10 +47,10 @@ const open = {
   note: null,
 };
 
-describe("till cash drawer store", () => {
-  it("keeps one open shift per till and saves the closing count", () => {
+describe("cashier cash drawer store", () => {
+  it("keeps one open shift per cashier and saves the closing count", () => {
     const { store, advance } = makeStore();
-    expect(store.current(REGISTER)).toBeNull();
+    expect(store.current(MONA)).toBeNull();
     const shift = store.open(open);
     expect(shift).toMatchObject({
       registerId: REGISTER,
@@ -58,8 +60,16 @@ describe("till cash drawer store", () => {
       openSyncedAt: null,
     });
     expect(() => store.open(open)).toThrow(CashDrawerError);
-    // Another till may open its own shift.
-    expect(store.open({ ...open, registerId: OTHER_REGISTER }).registerId).toBe(OTHER_REGISTER);
+    // Mona cannot open a second shift on another till either: the shift is hers, not the till's.
+    expect(() => store.open({ ...open, registerId: OTHER_REGISTER })).toThrow(/SHIFT_ALREADY_OPEN/);
+    // Another cashier opens their own shift on the same till.
+    const omar = store.open({ ...open, operatorMembershipId: OTHER_MEMBER, operatorName: "Omar" });
+    expect(store.current({ membershipId: OTHER_MEMBER, name: "Omar" })?.id).toBe(omar.id);
+    expect(store.current(MONA)?.id).toBe(shift.id);
+    // A cashier without a staff id (offline unlock) is told apart by name.
+    const guest = store.open({ ...open, operatorMembershipId: null, operatorName: "Sara" });
+    expect(store.current({ membershipId: null, name: "Sara" })?.id).toBe(guest.id);
+    expect(store.current({ membershipId: null, name: "Mona" })).toBeNull();
 
     advance(480);
     const closed = store.close({
@@ -76,7 +86,8 @@ describe("till cash drawer store", () => {
       closingNote: "short 5",
       closedAt: "2026-12-08T17:00:00.000Z",
     });
-    expect(store.current(REGISTER)).toBeNull();
+    expect(store.current(MONA)).toBeNull();
+    expect(store.current({ membershipId: OTHER_MEMBER, name: "Omar" })?.id).toBe(omar.id);
     expect(() =>
       store.close({
         registerId: REGISTER,

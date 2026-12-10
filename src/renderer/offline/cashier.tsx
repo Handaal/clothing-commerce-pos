@@ -171,6 +171,8 @@ interface OfflineCashierProps {
   readonly branchName?: string;
   /** Extra header actions (e.g. clock in/out) placed first, matching the connected register. */
   readonly extraActions?: ReactNode;
+  /** Header actions placed last (the cash drawer group), matching the connected register. */
+  readonly trailingActions?: ReactNode;
   /**
    * Wraps the cashier in the app frame (sidebar + header) so offline selling looks exactly like the
    * connected register. Without it a bare header row is rendered (tests / standalone use).
@@ -196,6 +198,7 @@ export function OfflineCashier({
   registerName,
   branchName,
   extraActions,
+  trailingActions,
   renderShell,
 }: OfflineCashierProps) {
   const { t, locale } = useI18n();
@@ -538,33 +541,36 @@ export function OfflineCashier({
   const headerActions = (
     <div className="operator-actions">
       {extraActions}
-      <button
-        className="button button--quiet"
-        disabled={!syncStatus.networkOnline || syncStatus.synchronizing}
-        onClick={() => void bridge.requestSync().then(onRefresh)}
-      >
-        {syncStatus.synchronizing ? t("cashier.synchronizing") : t("cashier.syncNow")}
-      </button>
-      {syncStatus.networkOnline ? (
-        <button className="button button--quiet" onClick={onUseConnected}>
-          {t("cashier.useConnected")}
+      <div className="header-group">
+        <button
+          className="button button--quiet"
+          disabled={!syncStatus.networkOnline || syncStatus.synchronizing}
+          onClick={() => void bridge.requestSync().then(onRefresh)}
+        >
+          {syncStatus.synchronizing ? t("cashier.synchronizing") : t("cashier.syncNow")}
         </button>
-      ) : null}
-      {/* ADR-042 §13: returns are online-only; the action is shown disabled with the reason. */}
-      <button
-        className="button button--quiet"
-        disabled
-        aria-disabled="true"
-        title={t("cashier.returnsOfflineHint")}
-        aria-label={`${t("pos.returns")} — ${t("cashier.returnsOfflineHint")}`}
-      >
-        {t("pos.returns")}
-      </button>
-      {renderShell ? null : (
-        <button className="button button--quiet" onClick={() => void onSignOut()}>
-          {t("nav.signOut")}
+        {syncStatus.networkOnline ? (
+          <button className="button button--quiet" onClick={onUseConnected}>
+            {t("cashier.useConnected")}
+          </button>
+        ) : null}
+        {/* ADR-042 §13: returns are online-only; the action is shown disabled with the reason. */}
+        <button
+          className="button button--quiet"
+          disabled
+          aria-disabled="true"
+          title={t("cashier.returnsOfflineHint")}
+          aria-label={`${t("pos.returns")} — ${t("cashier.returnsOfflineHint")}`}
+        >
+          {t("pos.returns")}
         </button>
-      )}
+        {renderShell ? null : (
+          <button className="button button--quiet" onClick={() => void onSignOut()}>
+            {t("nav.signOut")}
+          </button>
+        )}
+      </div>
+      {trailingActions}
     </div>
   );
   const frame = (body: ReactNode) =>

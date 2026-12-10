@@ -11,6 +11,8 @@ import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 
 // A "voucher" is a code-activated, order-targeted promotion with a single code. The promotions API is
 // the backend; this page presents just the voucher-shaped subset of it.
@@ -359,24 +361,37 @@ export function VouchersDesk({
                   ) : null}
                 </dl>
                 <div className="voucher-card__actions">
-                  <button className="link" disabled={busy} onClick={() => setDetail(v)}>
-                    {t("vouchers.details")}
-                  </button>
-                  <button className="link" disabled={busy} onClick={() => openEdit(v)}>
-                    {t("staff.edit")}
-                  </button>
-                  <button className="link" disabled={busy} onClick={() => toggle(v)}>
-                    {v.status === "active" ? t("vouchers.deactivate") : t("vouchers.activate")}
-                  </button>
-                  {v.status !== "active" ? (
-                    <button
-                      className="link link--danger"
-                      disabled={busy}
-                      onClick={() => setDeleting(v)}
-                    >
-                      {t("vouchers.delete")}
-                    </button>
-                  ) : null}
+                  <RowMenu
+                    disabled={busy}
+                    items={[
+                      {
+                        key: "details",
+                        label: t("vouchers.details"),
+                        icon: <Icons.eye />,
+                        onSelect: () => setDetail(v),
+                      },
+                      {
+                        key: "edit",
+                        label: t("staff.edit"),
+                        icon: <Icons.edit />,
+                        onSelect: () => openEdit(v),
+                      },
+                      {
+                        key: "toggle",
+                        label:
+                          v.status === "active" ? t("vouchers.deactivate") : t("vouchers.activate"),
+                        icon: <Icons.sync />,
+                        onSelect: () => void toggle(v),
+                      },
+                      v.status !== "active" && {
+                        key: "delete",
+                        label: t("vouchers.delete"),
+                        icon: <Icons.trash />,
+                        danger: true,
+                        onSelect: () => setDeleting(v),
+                      },
+                    ]}
+                  />
                 </div>
               </article>
             );

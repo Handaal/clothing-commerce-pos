@@ -3,9 +3,11 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
   CASH_DRAWER_IPC_CHANNELS,
   type AdoptCashShiftInput,
+  type CashDrawerCashier,
   type CashDrawerSyncPhase,
   type CloseCashShiftInput,
   type OpenCashShiftInput,
+  type RecordCashMovementInput,
 } from "../../shared/cash-drawer";
 import { isAllowedRendererNavigation } from "../renderer-origin";
 import { CashDrawerError, type CashDrawerStore } from "./store";
@@ -60,6 +62,14 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export function parseCashier(value: unknown): CashDrawerCashier {
+  const input = record(value);
+  return {
+    membershipId: optionalUuid(input.membershipId, "membershipId"),
+    name: text(input.name, "name", 120),
+  };
+}
+
 export function parseOpenInput(value: unknown): OpenCashShiftInput {
   const input = record(value);
   return {
@@ -101,6 +111,22 @@ export function parseAdoptInput(value: unknown): AdoptCashShiftInput {
   };
 }
 
+export function parseMovementInput(value: unknown): RecordCashMovementInput {
+  const input = record(value);
+  if (input.kind !== "in" && input.kind !== "out") throw new TypeError("kind is invalid.");
+  const amountMinor = amount(input.amountMinor, "amountMinor");
+  if (amountMinor < 1) throw new TypeError("amountMinor is invalid.");
+  return {
+    shiftId: uuid(input.shiftId, "shiftId"),
+    registerId: uuid(input.registerId, "registerId"),
+    kind: input.kind,
+    amountMinor,
+    reason: text(input.reason, "reason", 200),
+    operatorMembershipId: optionalUuid(input.operatorMembershipId, "operatorMembershipId"),
+    operatorName: text(input.operatorName, "operatorName", 120),
+  };
+}
+
 function phase(value: unknown): CashDrawerSyncPhase {
   if (value !== "open" && value !== "close") throw new TypeError("phase is invalid.");
   return value;
@@ -131,8 +157,8 @@ export function registerCashDrawerIpc(
     });
   };
 
-  handle(CASH_DRAWER_IPC_CHANNELS.current, (store, registerId: unknown) =>
-    store.current(uuid(registerId, "registerId")),
+  handle(CASH_DRAWER_IPC_CHANNELS.current, (store, cashier: unknown) =>
+    store.current(parseCashier(cashier)),
   );
   handle(CASH_DRAWER_IPC_CHANNELS.open, (store, input: unknown) =>
     store.open(parseOpenInput(input)),
@@ -154,5 +180,17 @@ export function registerCashDrawerIpc(
   );
   handle(CASH_DRAWER_IPC_CHANNELS.recordSyncError, (store, id: unknown, message: unknown) =>
     store.recordSyncError(uuid(id, "id"), text(message, "message", 500)),
+  );
+  handle(CASH_DRAWER_IPC_CHANNELS.recordMovement, (store, input: unknown) =>
+    store.recordMovement(parseMovementInput(input)),
+  );
+  handle(CASH_DRAWER_IPC_CHANNELS.movements, (store, shiftId: unknown) =>
+    store.movements(uuid(shiftId, "shiftId")),
+  );
+  handle(CASH_DRAWER_IPC_CHANNELS.markMovementSynced, (store, id: unknown, serverJson: unknown) =>
+    store.markMovementSynced(uuid(id, "id"), text(serverJson, "serverJson", 50_000)),
+  );
+  handle(CASH_DRAWER_IPC_CHANNELS.recordMovementError, (store, id: unknown, message: unknown) =>
+    store.recordMovementError(uuid(id, "id"), text(message, "message", 500)),
   );
 }

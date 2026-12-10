@@ -6,7 +6,7 @@ export interface LocalMigration {
   readonly sql: string;
 }
 
-export const LOCAL_SCHEMA_VERSION = 26;
+export const LOCAL_SCHEMA_VERSION = 28;
 
 export const localMigrations: ReadonlyArray<LocalMigration> = [
   {
@@ -1237,6 +1237,42 @@ export const localMigrations: ReadonlyArray<LocalMigration> = [
       );
       CREATE UNIQUE INDEX local_cash_shift_one_open ON local_cash_shift(register_id) WHERE closed_at IS NULL;
       CREATE INDEX local_cash_shift_by_time ON local_cash_shift(register_id, opened_at DESC);
+    `,
+  },
+  {
+    version: 27,
+    name: "local_cash_shift_per_cashier",
+    sql: `
+      -- Cashier shifts (SDK 0.70): a shift belongs to the cashier, not the till, so several cashiers may each
+      -- have one open shift on this till. A cashier is their staff id, or the name shown when an offline
+      -- unlock had no id.
+      DROP INDEX local_cash_shift_one_open;
+      CREATE UNIQUE INDEX local_cash_shift_one_open_per_cashier
+        ON local_cash_shift(coalesce(opened_by_membership_id, 'name:' || opened_by_name))
+        WHERE closed_at IS NULL;
+    `,
+  },
+  {
+    version: 28,
+    name: "local_cash_movement",
+    sql: `
+      -- Cash in / cash out during a shift (SDK 0.71). Saved here first, then sent after the shift's opening
+      -- and before its closing, so the expected cash at close counts them.
+      CREATE TABLE local_cash_movement (
+        id TEXT PRIMARY KEY,
+        shift_id TEXT NOT NULL REFERENCES local_cash_shift(id),
+        register_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('in', 'out')),
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        reason TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        operator_membership_id TEXT,
+        operator_name TEXT NOT NULL,
+        synced_at TEXT,
+        last_sync_error TEXT,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX local_cash_movement_shift ON local_cash_movement(shift_id, occurred_at);
     `,
   },
 ];

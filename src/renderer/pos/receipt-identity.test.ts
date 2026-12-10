@@ -9,6 +9,9 @@ function business(overrides: Partial<BusinessIdentity> = {}): BusinessIdentity {
     legalName: "Dev Store LLC",
     taxIdentifier: "EG-123456789",
     receipt: ReceiptDesignSchema.parse({}),
+    businessDayStartHour: 0,
+    cashierDiscountLimitPercent: 100,
+    requireRefundApproval: false,
     ...overrides,
   };
 }

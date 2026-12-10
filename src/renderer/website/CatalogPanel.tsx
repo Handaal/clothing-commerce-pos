@@ -5,13 +5,14 @@ import type {
   TenantCommerceClient,
   VendorSummary,
 } from "@shifted/clothing-commerce-sdk";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, Fragment } from "react";
 
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { CatalogImagePicker } from "./CatalogImagePicker";
+import { ArabicTextFields, type ArabicTextClient } from "./ArabicTextFields";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
 
@@ -30,7 +31,9 @@ export type CatalogClient = Pick<
   | "updateVendor"
   | "setVendorStatus"
   | "createCatalogImageIntent"
->;
+> &
+  // SDK 0.73: Arabic names/descriptions for the website (optional so narrow fakes still fit).
+  Partial<ArabicTextClient>;
 
 type Section = "collections" | "categories" | "brands";
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -280,6 +283,7 @@ function CollectionEditor({
           </button>
         )}
       </div>
+      <ArabicTextFields client={client} entityType="collection" entityId={collection.id} />
       <CatalogImagePicker
         client={client}
         label={t("website.catalog.cover")}
@@ -463,6 +467,7 @@ function CategoryEditor({
           {t("website.saveChanges")}
         </button>
       </div>
+      <ArabicTextFields client={client} entityType="category" entityId={category.id} />
       <CatalogImagePicker
         client={client}
         label={t("website.catalog.image")}
@@ -686,6 +691,8 @@ function BrandsSection({ client }: { client: CatalogClient }) {
   const [newName, setNewName] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // One brand's Arabic name open at a time (each opening reads the saved Arabic names once).
+  const [arabicFor, setArabicFor] = useState<string | null>(null);
 
   async function act(work: () => Promise<unknown>) {
     setBusy(true);
@@ -739,65 +746,79 @@ function BrandsSection({ client }: { client: CatalogClient }) {
       {items.map((vendor) => {
         const draft = drafts[vendor.id] ?? vendor.name;
         return (
-          <div
-            key={vendor.id}
-            className="website-brand-row"
-            data-testid={`website-brand-${vendor.slug}`}
-          >
-            <input
-              aria-label={t("website.catalog.name")}
-              value={draft}
-              disabled={busy}
-              data-testid={`website-brand-name-${vendor.slug}`}
-              onChange={(e) => setDrafts({ ...drafts, [vendor.id]: e.target.value })}
-            />
-            <span className="muted">
-              {t("website.catalog.productCount", { count: vendor.productCount })}
-            </span>
-            <span className={`pill${vendor.status === "active" ? " pill--good" : ""}`}>
-              {t(`website.catalog.status.${vendor.status}`)}
-            </span>
-            <span className="website-item-actions">
-              {draft.trim() && draft.trim() !== vendor.name ? (
+          <Fragment key={vendor.id}>
+            <div className="website-brand-row" data-testid={`website-brand-${vendor.slug}`}>
+              <input
+                aria-label={t("website.catalog.name")}
+                value={draft}
+                disabled={busy}
+                data-testid={`website-brand-name-${vendor.slug}`}
+                onChange={(e) => setDrafts({ ...drafts, [vendor.id]: e.target.value })}
+              />
+              <span className="muted">
+                {t("website.catalog.productCount", { count: vendor.productCount })}
+              </span>
+              <span className={`pill${vendor.status === "active" ? " pill--good" : ""}`}>
+                {t(`website.catalog.status.${vendor.status}`)}
+              </span>
+              <span className="website-item-actions">
+                {draft.trim() && draft.trim() !== vendor.name ? (
+                  <button
+                    type="button"
+                    className="button button--quiet"
+                    disabled={busy}
+                    data-testid={`website-brand-save-${vendor.slug}`}
+                    onClick={() =>
+                      void act(() =>
+                        client.updateVendor({
+                          vendorId: vendor.id,
+                          name: draft.trim(),
+                          slug: vendor.slug,
+                          position: vendor.position,
+                          idempotencyKey: newKey(),
+                        }),
+                      )
+                    }
+                  >
+                    {t("website.saveChanges")}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="button button--quiet"
                   disabled={busy}
-                  data-testid={`website-brand-save-${vendor.slug}`}
+                  data-testid={`website-brand-status-${vendor.slug}`}
                   onClick={() =>
                     void act(() =>
-                      client.updateVendor({
+                      client.setVendorStatus({
                         vendorId: vendor.id,
-                        name: draft.trim(),
-                        slug: vendor.slug,
-                        position: vendor.position,
+                        status: vendor.status === "active" ? "archived" : "active",
                         idempotencyKey: newKey(),
                       }),
                     )
                   }
                 >
-                  {t("website.saveChanges")}
+                  {vendor.status === "active"
+                    ? t("website.catalog.hide")
+                    : t("website.catalog.show")}
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="button button--quiet"
-                disabled={busy}
-                data-testid={`website-brand-status-${vendor.slug}`}
-                onClick={() =>
-                  void act(() =>
-                    client.setVendorStatus({
-                      vendorId: vendor.id,
-                      status: vendor.status === "active" ? "archived" : "active",
-                      idempotencyKey: newKey(),
-                    }),
-                  )
-                }
-              >
-                {vendor.status === "active" ? t("website.catalog.hide") : t("website.catalog.show")}
-              </button>
-            </span>
-          </div>
+                {typeof client.listStorefrontTranslations === "function" ? (
+                  <button
+                    type="button"
+                    className="button button--quiet"
+                    aria-expanded={arabicFor === vendor.id}
+                    data-testid={`website-brand-arabic-${vendor.slug}`}
+                    onClick={() => setArabicFor(arabicFor === vendor.id ? null : vendor.id)}
+                  >
+                    {t("website.arabic.title")}
+                  </button>
+                ) : null}
+              </span>
+            </div>
+            {arabicFor === vendor.id ? (
+              <ArabicTextFields client={client} entityType="vendor" entityId={vendor.id} />
+            ) : null}
+          </Fragment>
         );
       })}
     </section>

@@ -88,6 +88,11 @@ export const Icons = {
       <path d="M21 20v-5h-5" />
     </Svg>
   ),
+  menu: () => (
+    <Svg>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </Svg>
+  ),
   chevronDown: () => (
     <Svg>
       <path d="m6 9 6 6 6-6" />

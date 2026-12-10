@@ -5,7 +5,7 @@ import {
   type TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
 
-import type { CashDrawerBridge, LocalCashShift } from "../../shared/cash-drawer";
+import type { CashDrawerBridge, CashDrawerCashier, LocalCashShift } from "../../shared/cash-drawer";
 
 // Sends the till's saved drawer counts to the API, oldest first: a shift's opening before its closing.
 // The shift id and times were made on this till, so the API recognises a repeat (exact replay) and the
@@ -47,6 +47,26 @@ export async function syncCashDrawer(
         await bridge.markSynced(shift.id, "open", JSON.stringify(server));
         sent += 1;
       }
+      // Cash in / out after the opening and before the closing, so the expected cash counts them.
+      for (const move of await bridge.movements(shift.id)) {
+        if (move.syncedAt || move.lastSyncError) continue;
+        try {
+          const server = await client.recordCashMovement(shift.id, move.id, {
+            registerId: move.registerId,
+            kind: move.kind,
+            amountMinor: move.amountMinor,
+            reason: move.reason,
+            occurredAt: move.occurredAt,
+            ...operatorField(move.operatorMembershipId),
+          });
+          await bridge.markMovementSynced(move.id, JSON.stringify(server));
+          sent += 1;
+        } catch (error) {
+          if (error instanceof ApiNetworkError) throw error;
+          refused += 1;
+          await bridge.recordMovementError(move.id, message(error)).catch(() => undefined);
+        }
+      }
       if (shift.closedAt !== null && shift.countedCashMinor !== null && !shift.closeSyncedAt) {
         const server = await client.closeCashShift(shift.id, {
           registerId: shift.registerId,
@@ -68,15 +88,20 @@ export async function syncCashDrawer(
 }
 
 /**
- * If this till has no open shift saved but the server holds one for it (the local database was replaced),
- * take the server's shift in so the cashier is not asked to count again mid-shift.
+ * If this till has no open shift saved for the cashier but the server holds one (they started it on
+ * another till, or this till's local database was replaced), take the server's shift in so the cashier is
+ * not asked to count again mid-shift.
  */
 export async function adoptServerShift(
   bridge: CashDrawerBridge,
   client: TenantCommerceClient,
   registerId: string,
+  cashier: CashDrawerCashier,
 ): Promise<LocalCashShift | null> {
-  const { shift } = await client.getCurrentCashShift(registerId);
+  const { shift } = await client.getCurrentCashShift(
+    registerId,
+    cashier.membershipId && UUID.test(cashier.membershipId) ? cashier.membershipId : null,
+  );
   if (!shift) return null;
   const adopted = await bridge.adopt({
     id: shift.id,

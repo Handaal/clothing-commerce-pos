@@ -356,7 +356,11 @@ export function classifySyncFailure(error: unknown): SyncFailure {
       error.status === 408 ||
       error.status === 425 ||
       error.status === 429 ||
-      error.status >= 500
+      error.status >= 500 ||
+      // SDK 0.72: the shop's licence is missing or ended. The sale itself is fine: keep it and send it
+      // once the licence is renewed, instead of putting it up for review.
+      error.code === "LICENSE_REQUIRED" ||
+      error.code === "LICENSE_EXPIRED"
     ) {
       return { kind: "transient", code: error.code, message: error.message };
     }

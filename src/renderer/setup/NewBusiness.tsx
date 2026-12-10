@@ -9,11 +9,13 @@ import { useRef, useState } from "react";
 
 import { isPosPinFormat } from "../../shared/pos-auth";
 import type { PosSessionLoginResult } from "../../shared/pos-session";
+import { MachineCode } from "../licence/ActivationPanel";
+import { useLicence } from "../licence/useLicence";
 import { useI18n } from "../shell/i18n";
 import { SetupCard, SetupCheck, SetupError, SetupField, SetupFrame } from "./parts";
 
 const EMPTY = {
-  setupCode: "",
+  activationKey: "",
   businessName: "",
   contactPhone: "",
   legalName: "",
@@ -29,14 +31,13 @@ const EMPTY = {
 type Field = keyof typeof EMPTY;
 
 const FAILURES: Record<string, string> = {
-  INVALID_SETUP_CODE: "setup.err.code",
-  SETUP_NOT_CONFIGURED: "setup.err.notConfigured",
+  INVALID_ACTIVATION_KEY: "setup.err.code",
   BUSINESS_SETUP_COMPLETED: "setup.err.taken",
   INVALID_BUSINESS_SETUP: "setup.err.invalid",
 };
 
 /**
- * The first stage, before anyone has an account: the one-time code and business details, then the owner's
+ * The first stage, before anyone has an account: the activation key (SDK 0.72) and business details, then the owner's
  * sign-in, then the recovery code. The owner is signed in to this till as part of it.
  */
 export function NewBusiness({
@@ -62,6 +63,9 @@ export function NewBusiness({
   const [failure, setFailure] = useState<{ key: string; correctable: boolean } | null>(null);
   const [result, setResult] = useState<{ code: string | null } | null>(null);
   const [written, setWritten] = useState(false);
+  // The machine code to send to Shifted for the activation key.
+  const { status: licence } = useLicence(client);
+  const [copied, setCopied] = useState(false);
   // An uncertain answer repeats exactly this request, so the business is created once.
   const request = useRef<CreateBusinessInput | null>(null);
 
@@ -80,7 +84,7 @@ export function NewBusiness({
   const next = () => {
     const email = draft.contactEmail.trim();
     const found: typeof errors = {
-      ...(draft.setupCode.trim() ? {} : { setupCode: "setup.required" }),
+      ...(draft.activationKey.trim() ? {} : { activationKey: "setup.required" }),
       ...(draft.businessName.trim() ? {} : { businessName: "setup.required" }),
       ...(!email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
         ? {}
@@ -108,7 +112,7 @@ export function NewBusiness({
     if (Object.keys(found).length > 0) return;
     request.current = {
       idempotencyKey: crypto.randomUUID(),
-      setupCode: draft.setupCode.trim(),
+      activationKey: draft.activationKey.trim().replace(/\s+/g, ""),
       businessName: draft.businessName.trim(),
       legalName: draft.legalName.trim(),
       contactPhone: draft.contactPhone.trim(),
@@ -236,8 +240,9 @@ export function NewBusiness({
         }}
       >
         <SetupCard title={t("setup.codeTitle")}>
+          <MachineCode status={licence} copied={copied} onCopied={() => setCopied(true)} />
           <SetupField
-            {...field("setupCode", "setup.codeTitle", true)}
+            {...field("activationKey", "setup.codeTitle", true)}
             hint={t("setup.codeHint")}
             dir="ltr"
             autoFocus

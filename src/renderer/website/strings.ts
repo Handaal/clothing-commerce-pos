@@ -328,6 +328,24 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.signups.removed": "{email} removed.",
   "website.card.siteText":
     "Promo bar, section titles, footer, contact details, FAQ, terms and shipping pages.",
+  "website.siteText.languageLabel": "Edit the text of",
+  "website.siteText.languagesTitle": "Website languages",
+  "website.siteText.arabicHidden": "Hidden",
+  "website.siteText.editEnglish": "English website",
+  "website.siteText.editArabic": "Arabic website",
+  "website.siteText.arabicWebsiteToggle": "Arabic website for shoppers",
+  "website.siteText.arabicWebsiteOff":
+    "Off: your website is English only. Turn on to add an English / Arabic switch for shoppers.",
+  "website.siteText.arabicWebsiteOn":
+    "On: shoppers can switch between English and Arabic. Phones set to Arabic open in Arabic.",
+  "website.siteText.arabicIntro":
+    "Text for the Arabic website. An empty field shows your English text if you wrote one, otherwise the built-in Arabic shown greyed out.",
+  "website.arabic.title": "Arabic (website)",
+  "website.arabic.hint": "Shown on the Arabic website. Leave empty to show the text above.",
+  "website.arabic.save": "Save Arabic text",
+  "website.arabic.saved": "Arabic text saved",
+  "website.arabic.loadFailed": "Couldn't load the Arabic text.",
+  "website.arabic.tooLong": "Keep it to {max} characters.",
   "website.siteText.intro":
     "Every word on the website outside your products and the home banner. Leave a field empty to keep the website's built-in text (shown greyed out). Changes appear on the website within a minute.",
   "website.siteText.loading": "Loading site text…",
@@ -1012,6 +1030,24 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.signups.removed": "تمت إزالة {email}.",
   "website.card.siteText":
     "الشريط الترويجي وعناوين الأقسام والتذييل وبيانات التواصل وصفحات الأسئلة والشروط والشحن.",
+  "website.siteText.languageLabel": "تعديل نصوص",
+  "website.siteText.languagesTitle": "لغات الموقع",
+  "website.siteText.arabicHidden": "مخفي",
+  "website.siteText.editEnglish": "الموقع الإنجليزي",
+  "website.siteText.editArabic": "الموقع العربي",
+  "website.siteText.arabicWebsiteToggle": "الموقع العربي للعملاء",
+  "website.siteText.arabicWebsiteOff":
+    "مغلق: موقعك بالإنجليزية فقط. شغّله لإضافة زر تبديل إنجليزي / عربي للعملاء.",
+  "website.siteText.arabicWebsiteOn":
+    "مفعّل: يمكن للعملاء التبديل بين الإنجليزية والعربية. الهواتف المضبوطة على العربية تفتح بالعربية.",
+  "website.siteText.arabicIntro":
+    "نصوص الموقع العربي. الحقل الفارغ يعرض نصك الإنجليزي إن كتبته، وإلا النص العربي الافتراضي الظاهر باهتًا.",
+  "website.arabic.title": "بالعربية (الموقع)",
+  "website.arabic.hint": "يظهر في الموقع العربي. اتركه فارغًا لعرض النص أعلاه.",
+  "website.arabic.save": "حفظ النص العربي",
+  "website.arabic.saved": "تم حفظ النص العربي",
+  "website.arabic.loadFailed": "تعذر تحميل النص العربي.",
+  "website.arabic.tooLong": "الحد الأقصى {max} حرفًا.",
   "website.siteText.intro":
     "كل كلمة على الموقع خارج منتجاتك والبانر الرئيسي. اترك الحقل فارغًا للإبقاء على النص الافتراضي للموقع (يظهر باهتًا). تظهر التغييرات على الموقع خلال دقيقة.",
   "website.siteText.loading": "جارٍ تحميل نصوص الموقع…",
