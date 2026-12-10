@@ -43,6 +43,15 @@ describe("creating the business on the POS", () => {
     const createRecoveryCode = vi.fn().mockResolvedValue({ recoveryCode: "AAAA-BBBB" });
     const client = {
       createBusiness,
+      getLicenseStatus: vi.fn().mockResolvedValue({
+        activated: false,
+        machineCode: "AB12C-DE34F-GH56I-JK78L",
+        licensedTo: null,
+        expiresAt: null,
+        expired: false,
+        renewSoon: false,
+        daysLeft: null,
+      }),
       withTenant: () => ({ createRecoveryCode }),
     } as unknown as CommerceClient;
     const onSignIn = vi.fn().mockResolvedValue({ ok: true, session: {} });
@@ -52,7 +61,7 @@ describe("creating the business on the POS", () => {
     return { createBusiness, createRecoveryCode, onSignIn, onReady, onExists };
   }
   function fill() {
-    type(/^Setup code/, "ABCD-EFGH-2345");
+    type(/^Activation key/, "payload.signature");
     type(/^Business name/, "Zee");
     press("Next");
     type(/^Your name/, "Owner");
@@ -63,13 +72,23 @@ describe("creating the business on the POS", () => {
     type(/^Password again/, "a good long one");
   }
 
+  it("shows the machine code to send for the key", async () => {
+    mount();
+    expect(await screen.findByText("AB12C-DE34F-GH56I-JK78L")).toBeTruthy();
+  });
+
   it("creates it once, signs in, and continues after the recovery code is written down", async () => {
     const api = mount();
     fill();
     press("Create my business");
     expect((await screen.findByTestId("recovery-code")).textContent).toBe("AAAA-BBBB");
     expect(api.createBusiness).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ username: "owner", pin: "2468", currency: "EGP" }),
+      expect.objectContaining({
+        username: "owner",
+        pin: "2468",
+        currency: "EGP",
+        activationKey: "payload.signature",
+      }),
     );
     expect(api.onSignIn).toHaveBeenCalledWith("owner", "2468");
     const next = screen.getByRole("button", { name: "Continue setup" }) as HTMLButtonElement;
@@ -83,15 +102,17 @@ describe("creating the business on the POS", () => {
     const api = mount();
     api.createBusiness
       .mockRejectedValueOnce(new ApiNetworkError("offline"))
-      .mockRejectedValueOnce(http(403, "INVALID_SETUP_CODE"));
+      .mockRejectedValueOnce(http(403, "INVALID_ACTIVATION_KEY"));
     fill();
     press("Create my business");
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    await screen.findByText(/setup code is not correct/);
+    await screen.findByText(/not valid for this computer/);
     expect(api.createBusiness.mock.calls[1]).toEqual(api.createBusiness.mock.calls[0]);
     expect(api.onSignIn).not.toHaveBeenCalled();
     press("Change the details");
-    expect((screen.getByLabelText(/^Setup code/) as HTMLInputElement).value).toBe("ABCD-EFGH-2345");
+    expect((screen.getByLabelText(/^Activation key/) as HTMLInputElement).value).toBe(
+      "payload.signature",
+    );
   });
 
   it("sends the owner to sign in when another device was first", async () => {

@@ -1,4 +1,4 @@
-import type { AssignableStaffRole } from "@shifted/clothing-commerce-sdk";
+import type { AssignableStaffRole, AssignableStaffScope } from "@shifted/clothing-commerce-sdk";
 
 import type { PosRole } from "../../shared/pos-auth";
 
@@ -23,4 +23,9 @@ export function pickPosRole(posRole: PosRole, roles: readonly AssignableStaffRol
           a.permissionKeys.length - b.permissionKeys.length || a.roleName.localeCompare(b.roleName),
       )[0] ?? null
   );
+}
+
+// The owner never deals with the server RBAC model: the scope is tenant-wide where one exists (else the first).
+export function pickPosScope(scopes: readonly AssignableStaffScope[]): AssignableStaffScope | null {
+  return scopes.find((scope) => scope.scopeMode === "tenant") ?? scopes[0] ?? null;
 }

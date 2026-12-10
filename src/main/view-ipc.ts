@@ -11,6 +11,7 @@ import { isAllowedRendererNavigation } from "./renderer-origin";
 export const VIEW_IPC_CHANNELS = Object.freeze({
   setNativeTheme: "view:set-native-theme",
   saveExport: "view:save-export",
+  chooseFolder: "view:choose-folder",
 });
 
 export interface SaveExportResult {
@@ -27,6 +28,21 @@ export function registerViewIpc(rendererUrl: string): void {
       throw new Error("View IPC rejected an untrusted renderer origin.");
     }
   };
+
+  // Settings → Backups: pick the folder backups go to. Only the chosen path comes back; the renderer
+  // never reads or writes the disk.
+  ipcMain.handle(VIEW_IPC_CHANNELS.chooseFolder, async (event): Promise<string | null> => {
+    assertTrusted(event);
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: "Choose a folder",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const choice = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return choice.canceled ? null : (choice.filePaths[0] ?? null);
+  });
 
   ipcMain.handle(VIEW_IPC_CHANNELS.setNativeTheme, (event, theme: unknown) => {
     assertTrusted(event);
@@ -45,7 +61,8 @@ export function registerViewIpc(rendererUrl: string): void {
         string,
         unknown
       >;
-      const kind: ExportFileKind = input.kind === "xlsx" ? "xlsx" : "pdf";
+      const kind: ExportFileKind =
+        input.kind === "xlsx" ? "xlsx" : input.kind === "json" ? "json" : "pdf";
       const bytes = input.bytes;
       if (
         !(bytes instanceof Uint8Array) ||
@@ -57,12 +74,14 @@ export function registerViewIpc(rendererUrl: string): void {
       const fileName = safeExportFileName(input.fileName, kind);
       const owner = BrowserWindow.fromWebContents(event.sender);
       const options: Electron.SaveDialogOptions = {
-        title: kind === "pdf" ? "Save PDF" : "Save Excel file",
+        title: kind === "pdf" ? "Save PDF" : kind === "json" ? "Save logs" : "Save Excel file",
         defaultPath: path.join(app.getPath("documents"), fileName),
         filters:
           kind === "pdf"
             ? [{ name: "PDF", extensions: ["pdf"] }]
-            : [{ name: "Excel workbook", extensions: ["xlsx"] }],
+            : kind === "json"
+              ? [{ name: "Logs (JSON)", extensions: ["json"] }]
+              : [{ name: "Excel workbook", extensions: ["xlsx"] }],
       };
       const choice = owner
         ? await dialog.showSaveDialog(owner, options)

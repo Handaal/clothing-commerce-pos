@@ -23,6 +23,7 @@ import { useToast } from "../shell/Toast";
 import { useLiveRefresh } from "../shell/useLiveRefresh";
 import { useModalA11y } from "../shell/useModalA11y";
 import { ConfirmDialog } from "../website/ConfirmDialog";
+import { ArabicTextFields } from "../website/ArabicTextFields";
 
 type StockRow = InventoryListResponse["items"][number];
 type ProductStatus = "draft" | "active" | "archived";
@@ -1200,6 +1201,7 @@ export function InventoryDesk({
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 />
               </label>
+              <ArabicTextFields client={client} entityType="product" entityId={draft.productId} />
               <label className="field">
                 {t("inventory.add.price")}
                 <input

@@ -75,6 +75,18 @@ describe("SiteTextPanel", () => {
     expect(await screen.findByText(/Site text saved/)).toBeTruthy();
   });
 
+  it("the Arabic website is off by default and is saved when ticked (SDK 0.75)", async () => {
+    const { client, update } = fakeClient();
+    wrap(client);
+    const box = (await screen.findByTestId("website-site-text-arabic-website")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByTestId("website-site-text-save"));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].siteText).toMatchObject({ arabicWebsite: true });
+  });
+
   it("an empty promo list hides the bar and is saved as []", async () => {
     const { client, update } = fakeClient({
       siteText: { announcements: ["Only one"] },

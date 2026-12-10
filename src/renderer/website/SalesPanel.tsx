@@ -20,6 +20,8 @@ import { findSaleConflicts, type Conflict } from "./conflicts";
 import type { FieldError } from "./content-form";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 import { ItemPicker } from "./ItemPicker";
 import {
   buildCreateSaleRequest,
@@ -217,29 +219,33 @@ export function SalesPanel({ client, canManage }: { client: SalesClient; canMana
                       </td>
                       {canManage ? (
                         <td className="end website-row-actions">
-                          <button
-                            className="link"
+                          <RowMenu
                             disabled={busyId !== null}
-                            onClick={() => setEditing({ sale })}
-                          >
-                            {t("website.edit")}
-                          </button>
-                          <button
-                            className="link"
-                            disabled={busyId !== null}
-                            onClick={() => void toggleStatus(sale)}
-                          >
-                            {sale.status === "active"
-                              ? t("website.sales.pause")
-                              : t("website.sales.resume")}
-                          </button>
-                          <button
-                            className="link link--danger"
-                            disabled={busyId !== null}
-                            onClick={() => setDeleting(sale)}
-                          >
-                            {t("website.delete")}
-                          </button>
+                            items={[
+                              {
+                                key: "edit",
+                                label: t("website.edit"),
+                                icon: <Icons.edit />,
+                                onSelect: () => setEditing({ sale }),
+                              },
+                              {
+                                key: "toggle",
+                                label:
+                                  sale.status === "active"
+                                    ? t("website.sales.pause")
+                                    : t("website.sales.resume"),
+                                icon: <Icons.sync />,
+                                onSelect: () => void toggleStatus(sale),
+                              },
+                              {
+                                key: "delete",
+                                label: t("website.delete"),
+                                icon: <Icons.trash />,
+                                danger: true,
+                                onSelect: () => setDeleting(sale),
+                              },
+                            ]}
+                          />
                         </td>
                       ) : null}
                     </tr>

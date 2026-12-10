@@ -5,7 +5,7 @@ import { isPrinterAddressValid, type PrintFailure } from "../../shared/printing"
 import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { useI18n } from "../shell/i18n";
 import { useToast } from "../shell/Toast";
-import { composeReceipt, type ReceiptSale } from "./compose";
+import { composeReceipt, type ReceiptBlock, type ReceiptSale } from "./compose";
 import { receiptToEscPos } from "./raster";
 
 /**
@@ -44,10 +44,40 @@ export function usePrintReceipt(): {
     paper?: HTMLElement | null;
     auto?: boolean;
   }) => Promise<void>;
+  /** Prints already composed blocks (the end-of-shift report). */
+  readonly printBlocks: (input: {
+    blocks: readonly ReceiptBlock[];
+    paper?: HTMLElement | null;
+  }) => Promise<void>;
 } {
   const { t, locale } = useI18n();
   const toast = useToast();
   const [printing, setPrinting] = useState(false);
+  const printBlocks = useCallback<ReturnType<typeof usePrintReceipt>["printBlocks"]>(
+    async ({ blocks, paper }) => {
+      const bridge = window.printing;
+      const printer = await bridge?.getPrinter().catch(() => null);
+      if (!bridge || !printer?.enabled || !isPrinterAddressValid(printer)) {
+        if (paper) printPaperElement(paper);
+        return;
+      }
+      setPrinting(true);
+      try {
+        const bytes = await receiptToEscPos(blocks, {
+          width: printer.width,
+          rtl: locale.startsWith("ar"),
+        });
+        const result = await bridge.print(bytes);
+        if (!result.ok) toast.error(t(FAILURE_KEYS[result.reason]));
+        else toast.success(t("receipt.printed"));
+      } catch {
+        toast.error(t("receipt.fail.failed"));
+      } finally {
+        setPrinting(false);
+      }
+    },
+    [locale, t, toast],
+  );
   const print = useCallback<ReturnType<typeof usePrintReceipt>["print"]>(
     async ({ sale, identity, design, paper, auto = false }) => {
       const bridge = window.printing;
@@ -73,7 +103,7 @@ export function usePrintReceipt(): {
     },
     [locale, t, toast],
   );
-  return { printing, print };
+  return { printing, print, printBlocks };
 }
 
 // Receipts already printed on their own this session, so re-rendering or coming back never prints twice.

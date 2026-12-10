@@ -9,6 +9,8 @@ import { loadAllProducts, type ProductItem } from "./access";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 
 export type PublicationClient = Pick<
   TenantCommerceClient,
@@ -199,25 +201,33 @@ export function PublicationPanel({ client }: { client: PublicationClient }) {
                     <td>{t(`website.pub.status.${product.status}`)}</td>
                     <td>{websiteState(product)}</td>
                     <td className="end website-row-actions">
-                      <button
-                        className="link"
-                        disabled={busyId !== null || product.status !== "active"}
-                        title={
-                          product.status !== "active" ? t("website.pub.needsActive") : undefined
-                        }
-                        onClick={() => void publish(product)}
-                      >
-                        {stateOf(product) === "published"
-                          ? t("website.pub.publishAgain")
-                          : t("website.pub.publish")}
-                      </button>
-                      <button
-                        className="link link--danger"
-                        disabled={busyId !== null || stateOf(product) === "unpublished"}
-                        onClick={() => setUnpublishing(product)}
-                      >
-                        {t("website.pub.unpublish")}
-                      </button>
+                      <RowMenu
+                        disabled={busyId !== null}
+                        items={[
+                          {
+                            key: "publish",
+                            label:
+                              stateOf(product) === "published"
+                                ? t("website.pub.publishAgain")
+                                : t("website.pub.publish"),
+                            icon: <Icons.website />,
+                            disabled: product.status !== "active",
+                            title:
+                              product.status !== "active"
+                                ? t("website.pub.needsActive")
+                                : undefined,
+                            onSelect: () => void publish(product),
+                          },
+                          {
+                            key: "unpublish",
+                            label: t("website.pub.unpublish"),
+                            icon: <Icons.eyeOff />,
+                            danger: true,
+                            disabled: stateOf(product) === "unpublished",
+                            onSelect: () => setUnpublishing(product),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

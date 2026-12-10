@@ -16,6 +16,7 @@ import { loadAllProducts, type ProductItem } from "./access";
 import { ConflictNotice } from "./ConflictNotice";
 import { findOfferConflicts, type Conflict } from "./conflicts";
 import type { FieldError } from "./content-form";
+import { ArabicTextFields, type ArabicTextClient } from "./ArabicTextFields";
 import { describeWebsiteError } from "./errors";
 import {
   buildCreatePromotionRequest,
@@ -39,7 +40,9 @@ export type PromotionEditorClient = Pick<
   | "getProduct"
   | "listPromotions"
   | "getPromotion"
->;
+> &
+  // SDK 0.73: Arabic text for the website (optional so narrow fakes still fit).
+  Partial<ArabicTextClient>;
 
 type Option = { value: string; label: string };
 
@@ -224,6 +227,9 @@ export function PromotionEditor({
             />
             {fieldError(errors.description)}
           </label>
+          {promotion ? (
+            <ArabicTextFields client={client} entityType="promotion" entityId={promotion.id} />
+          ) : null}
           <label className="field">
             {t("website.promo.activation")}
             <Select<PromotionFormState["activationType"]>

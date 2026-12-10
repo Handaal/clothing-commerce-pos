@@ -130,6 +130,13 @@ export function parseConnectedSaleIntent(value: unknown): ConnectedSaleIntent {
     input.manualDiscount === undefined || input.manualDiscount === null
       ? undefined
       : parseManualDiscount(input.manualDiscount);
+  // SDK 0.71: a manager's one-use approval for an over-limit instant discount.
+  const approvalId =
+    input.approvalId === undefined || input.approvalId === null
+      ? undefined
+      : boundedString(input.approvalId, "approvalId");
+  if (approvalId !== undefined && !/^[0-9a-f-]{36}$/i.test(approvalId))
+    throw new TypeError("approvalId is invalid.");
   return {
     registerId: boundedString(input.registerId, "registerId"),
     expectedTotalMinor: safeNonNegativeInteger(input.expectedTotalMinor, "expectedTotalMinor"),
@@ -147,5 +154,6 @@ export function parseConnectedSaleIntent(value: unknown): ConnectedSaleIntent {
     ...(customer !== undefined ? { customer } : {}),
     ...(amountPaidMinor !== undefined ? { amountPaidMinor } : {}),
     ...(manualDiscount !== undefined ? { manualDiscount } : {}),
+    ...(approvalId !== undefined ? { approvalId } : {}),
   };
 }

@@ -19,6 +19,7 @@ import { formatDateTime } from "../format";
 import { useI18n } from "../shell/i18n";
 import type { PosRegister } from "../pos/context";
 import { CONNECTION_REQUIRED, returnFailure, type ReturnIntent } from "./commands.mjs";
+import { ApprovalDialog } from "../pos/ApprovalDialog";
 
 interface Props {
   client: TenantCommerceClient;
@@ -33,6 +34,8 @@ interface Props {
    * Best effort: a failure (offline selling not enrolled, policy off) leaves the connected flow intact.
    */
   offline?: Pick<OfflineBridge, "prepareReturnGrant">;
+  /** SDK 0.71: the business asks for a manager's approval before a return at the till. */
+  needsApproval?: boolean;
 }
 /** One item being returned: how many, why, and whether it goes back on the shelf. */
 type Selection = { quantity: number; reason: string; disposition: "restock" | "non_restock" };
@@ -58,6 +61,7 @@ export function ReturnDesk({
   getToken,
   bridge = window.returns,
   offline,
+  needsApproval = false,
 }: Props) {
   const { t, locale } = useI18n();
   const [connected, setConnected] = useState(false);
@@ -76,6 +80,8 @@ export function ReturnDesk({
     tokenRef.current = getToken;
   });
   const [review, setReview] = useState(false);
+  const [askingApproval, setAskingApproval] = useState(false);
+  const approvalRef = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [uncertain, setUncertain] = useState<"create" | "settle" | null>(null);
@@ -395,6 +401,10 @@ export function ReturnDesk({
     )
       return;
     if (kind === "create" && (!valid || !review)) return;
+    if (kind === "create" && needsApproval && !approvalRef.current) {
+      setAskingApproval(true);
+      return;
+    }
     if (kind === "settle" && (!result || !cashConfirmed || !reference.trim())) return;
     pendingRef.current = true;
     setPending(true);
@@ -409,8 +419,11 @@ export function ReturnDesk({
               refundMode: "pending",
               settlementReference: null,
               registerId: register.registerId,
+              ...(approvalRef.current ? { approvalId: approvalRef.current } : {}),
             })
           : await bridge.settle(await session(), result!.id, reference.trim());
+      // An approval is used once; the next return asks again.
+      if (kind === "create") approvalRef.current = null;
       await displayReply(response);
     } catch (failure) {
       const view = returnFailure(failure);
@@ -517,6 +530,20 @@ export function ReturnDesk({
 
   return (
     <section className="returns-panel returns-flow" aria-label={t("returns.ariaLabel")}>
+      {askingApproval && order ? (
+        <ApprovalDialog
+          client={client}
+          registerId={register.registerId}
+          kind="refund"
+          detail={t("mgrApproval.refundDetail", { order: order.header.orderNumber })}
+          onApproved={(approval) => {
+            approvalRef.current = approval.approvalId;
+            setAskingApproval(false);
+            void submit("create");
+          }}
+          onCancel={() => setAskingApproval(false)}
+        />
+      ) : null}
       <header className="returns-flow__head">
         <div>
           <h2>{t("returns.title")}</h2>

@@ -23,9 +23,10 @@ declare global {
       readonly setNativeTheme?: (theme: "light" | "dark") => Promise<void>;
       readonly saveExport?: (request: {
         fileName: string;
-        kind: "pdf" | "xlsx";
+        kind: "pdf" | "xlsx" | "json";
         bytes: Uint8Array;
       }) => Promise<{ saved: boolean; filePath?: string }>;
+      readonly chooseFolder?: () => Promise<string | null>;
     };
     readonly printing?: PrintingBridge;
     readonly offline: OfflineBridge;

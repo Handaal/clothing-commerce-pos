@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
+import { rowMenuItem } from "../shell/rowMenuTesting";
 import { ToastProvider } from "../shell/Toast";
 import { CheckoutPanel } from "./CheckoutPanel";
 import { HomePagePanel } from "./HomePagePanel";
@@ -186,7 +187,7 @@ describe("SalesPanel", () => {
     const row = await screen.findByTestId(`website-sale-${SALE}`);
     expect(within(row).getByText("Live")).toBeTruthy();
 
-    fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
+    fireEvent.click(rowMenuItem(row, "Pause"));
     await waitFor(() =>
       expect(setSaleStatus).toHaveBeenCalledWith(
         expect.objectContaining({ saleId: SALE, status: "inactive" }),
@@ -194,7 +195,7 @@ describe("SalesPanel", () => {
     );
     expect(await within(row).findByText("Paused")).toBeTruthy();
 
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    fireEvent.click(rowMenuItem(row, "Delete"));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     expect(deleteSale).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("website-confirm"));
@@ -407,11 +408,11 @@ describe("PublicationPanel", () => {
     // Fixture rows carry no storefrontStatus (an older API): the state reads "Unknown".
     expect(within(row).getByText("Unknown")).toBeTruthy();
 
-    fireEvent.click(within(row).getByRole("button", { name: "Publish" }));
+    fireEvent.click(rowMenuItem(row, "Publish"));
     expect(await within(row).findByText("Published")).toBeTruthy();
     expect(publishProduct).toHaveBeenCalledWith(expect.objectContaining({ productId: PRODUCT_A }));
 
-    fireEvent.click(within(row).getByRole("button", { name: "Unpublish" }));
+    fireEvent.click(rowMenuItem(row, "Unpublish"));
     expect(unpublishProduct).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("website-confirm"));
     expect(await within(row).findByText("Not published")).toBeTruthy();
@@ -439,12 +440,10 @@ describe("PublicationPanel", () => {
     wrap(<PublicationPanel client={client} />);
     const row = await screen.findByTestId(`website-product-${PRODUCT_A}`);
     expect(within(row).getByText("Published")).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Publish again" })).toBeTruthy();
+    expect(rowMenuItem(row, "Publish again")).toBeTruthy();
     const coat = screen.getByTestId("website-product-11111111-1111-4111-8111-1111111111c3");
     expect(within(coat).getByText("Not published")).toBeTruthy();
-    expect(
-      (within(coat).getByRole("button", { name: "Unpublish" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect((rowMenuItem(coat, "Unpublish") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -477,7 +476,7 @@ describe("PromotionsPanel", () => {
     const row = await screen.findByTestId("website-promo-p1");
     expect(within(row).getByText("Website only")).toBeTruthy();
     expect(within(row).getByText("3 / 10")).toBeTruthy();
-    fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
+    fireEvent.click(rowMenuItem(row, "Pause"));
     fireEvent.click(screen.getByTestId("website-confirm"));
     expect(await within(row).findByText("Paused")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Vouchers" }));

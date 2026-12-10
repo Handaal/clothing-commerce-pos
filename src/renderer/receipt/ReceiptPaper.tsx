@@ -4,7 +4,7 @@ import JsBarcode from "jsbarcode";
 import logoUrl from "../assets/receipt-mark.svg";
 import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { useI18n } from "../shell/i18n";
-import { composeReceipt, type ReceiptSale } from "./compose";
+import { composeReceipt, type ReceiptBlock, type ReceiptSale } from "./compose";
 
 /** The receipt as it comes out of the printer: black on white paper in every app theme. */
 export function ReceiptPaper({
@@ -20,8 +20,21 @@ export function ReceiptPaper({
 }) {
   const { t, locale } = useI18n();
   return (
+    <BlocksPaper blocks={composeReceipt(sale, identity, design, { t, locale })} paper={paper} />
+  );
+}
+
+/** Any composed paper (a receipt or the end-of-shift report), black on white. */
+export function BlocksPaper({
+  blocks,
+  paper = "80",
+}: {
+  blocks: readonly ReceiptBlock[];
+  paper?: "58" | "80";
+}) {
+  return (
     <div className={`receipt-paper receipt-paper--${paper}`} data-testid="receipt-paper">
-      {composeReceipt(sale, identity, design, { t, locale }).map((block, index) => {
+      {blocks.map((block, index) => {
         switch (block.kind) {
           case "logo":
             return <img key={index} className="receipt-paper__logo" src={logoUrl} alt="" />;

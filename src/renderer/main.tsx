@@ -6,6 +6,7 @@ import { installAutoFitText } from "./shell/autoFitText";
 import { I18nProvider } from "./shell/i18n";
 import { ThemeProvider } from "./shell/theme";
 import { ToastProvider } from "./shell/Toast";
+import { installTapSound } from "./shell/tap-sound";
 import { installTooltips } from "./shell/tooltips";
 // Self-hosted variable fonts (bundled, so the POS keeps its identity fully offline):
 // Fraunces = editorial serif display, Plus Jakarta Sans = UI text, Cairo = Arabic text.
@@ -13,6 +14,8 @@ import "@fontsource-variable/fraunces";
 import "@fontsource-variable/plus-jakarta-sans";
 import "@fontsource-variable/cairo";
 import "./styles.css";
+
+installTapSound();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Renderer root element was not found");

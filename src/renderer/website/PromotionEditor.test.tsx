@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
+import { queryRowMenuItem, rowMenuItem } from "../shell/rowMenuTesting";
 import { ToastProvider } from "../shell/Toast";
 import { PromotionsPanel } from "./PromotionsPanel";
 
@@ -181,7 +182,7 @@ describe("Promotion create / edit", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowMenuItem(row, "Edit"));
 
     expect(await screen.findByTestId("website-promo-used")).toBeTruthy();
     const targets = screen.getByTestId("website-promo-targets");
@@ -213,7 +214,7 @@ describe("Promotion create / edit", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowMenuItem(row, "Edit"));
     await screen.findByTestId("website-promo-name");
     choose("Activation", "Code — shopper enters a code");
     fireEvent.click(screen.getByTestId("website-promo-submit"));
@@ -249,9 +250,9 @@ describe("Promotion create / edit", () => {
     wrap(<PromotionsPanel client={api as never} canManage={false} context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
     expect(screen.queryByTestId("website-promo-new")).toBeNull();
-    expect(within(row).queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(within(row).queryByRole("button", { name: "Delete" })).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Details" }));
+    expect(queryRowMenuItem(row, "Edit")).toBeNull();
+    expect(queryRowMenuItem(row, "Delete")).toBeNull();
+    fireEvent.click(rowMenuItem(row, "Details"));
     const dialog = await screen.findByTestId("website-promo-detail");
     expect(await within(dialog).findByText("WEEKEND")).toBeTruthy();
     expect(within(dialog).queryByTestId("website-promo-add-code")).toBeNull();
@@ -285,7 +286,7 @@ describe("Promotion detail and codes", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Details" }));
+    fireEvent.click(rowMenuItem(row, "Details"));
     const dialog = await screen.findByTestId("website-promo-detail");
     await within(dialog).findByText("WEEKEND");
 
@@ -343,7 +344,7 @@ describe("Promotion detail and codes", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Details" }));
+    fireEvent.click(rowMenuItem(row, "Details"));
     const list = await screen.findByTestId("website-promo-target-list");
     expect(within(list).getByText("Linen Shirt")).toBeTruthy();
     expect(within(list).getByText("Linen Shirt · Medium")).toBeTruthy();
@@ -358,7 +359,7 @@ describe("Promotion detail and codes", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    fireEvent.click(rowMenuItem(row, "Delete"));
     expect(screen.getByText(/has never been used/)).toBeTruthy();
     expect(api.deletePromotion).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("website-confirm"));
@@ -374,7 +375,7 @@ describe("Promotion detail and codes", () => {
     });
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Details" }));
+    fireEvent.click(rowMenuItem(row, "Details"));
     fireEvent.click(await screen.findByTestId("website-promo-delete"));
     expect(screen.getByText(/will be archived instead/)).toBeTruthy();
     fireEvent.click(screen.getByTestId("website-confirm"));
@@ -387,7 +388,7 @@ describe("Promotion detail and codes", () => {
     const api = client();
     wrap(<PromotionsPanel client={api as never} canManage catalogRead context={context} />);
     const row = await screen.findByTestId("website-promo-p1");
-    fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
+    fireEvent.click(rowMenuItem(row, "Pause"));
     expect(api.setPromotionStatus).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("website-confirm"));
     expect(await within(row).findByText("Paused")).toBeTruthy();

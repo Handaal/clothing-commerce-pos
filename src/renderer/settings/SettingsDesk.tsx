@@ -5,6 +5,7 @@ import type {
   ReturnSettings,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
+import { hourLabel, setBusinessDay } from "../business-day";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
@@ -20,19 +21,22 @@ import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
 import { MyAccountPanel } from "./MyAccountPanel";
 import { OverridePasswordPanel } from "./OverridePasswordPanel";
-import { PosUsersManager } from "./PosUsersManager";
 import type { PosAuthBridge, PosUser } from "../../shared/pos-auth";
+import { setTapSoundEnabled, tapSoundEnabled } from "../shell/tap-sound";
+import { BackupsPanel } from "./BackupsPanel";
+import { LicencePanel } from "./LicencePanel";
 
 type Tab =
   | "business"
   | "branches"
   | "registers"
   | "receipt"
+  | "backups"
+  | "licence"
   | "returns"
   | "override"
   | "appearance"
-  | "account"
-  | "team";
+  | "account";
 
 const TABS: readonly { id: Tab; labelKey: string }[] = [
   { id: "business", labelKey: "settings.tab.business" },
@@ -40,6 +44,8 @@ const TABS: readonly { id: Tab; labelKey: string }[] = [
   { id: "registers", labelKey: "settings.tab.registers" },
   { id: "receipt", labelKey: "settings.tab.receipt" },
   { id: "returns", labelKey: "settings.tab.returns" },
+  { id: "backups", labelKey: "settings.tab.backups" },
+  { id: "licence", labelKey: "licence.title" },
   { id: "override", labelKey: "overridePassword.title" },
   { id: "account", labelKey: "myAccount.tab" },
   { id: "appearance", labelKey: "settings.tab.appearance" },
@@ -50,13 +56,13 @@ type LifecycleStatus = Branch["status"];
 export function SettingsDesk({
   client,
   currency,
-  posAuthBridge,
   operator,
   identity = null,
   onBusinessSaved,
 }: {
   client: TenantCommerceClient;
   currency: string;
+  /** Unused since the Team tab moved to Staff; kept so callers need not change. */
   posAuthBridge?: PosAuthBridge;
   operator?: PosUser | null;
   /** This till's receipt heading, for the receipt preview. */
@@ -66,11 +72,10 @@ export function SettingsDesk({
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("business");
-  // The team tab (server-backed pos_pin account management) is only meaningful for an admin operator. The
-  // device-local posAuth bridge is optional here — used only to mirror the roster display cache.
-  const showTeam = operator?.role === "admin";
-  const tabs = showTeam ? [...TABS, { id: "team" as Tab, labelKey: "posUsers.tab" }] : TABS;
-  const activeTab = tab === "team" && !showTeam ? "business" : tab;
+  // Team accounts, attendance and payroll all live on the Staff page now; Settings keeps only this
+  // person's own sign-in items (My Admin app sign-in, My override password).
+  const tabs = TABS;
+  const activeTab = tab;
 
   return (
     <main className="staff-shell">
@@ -102,19 +107,16 @@ export function SettingsDesk({
         <RegistersTab client={client} />
       ) : activeTab === "receipt" ? (
         <ReceiptPage client={client} identity={identity} onSaved={onBusinessSaved} />
+      ) : activeTab === "licence" ? (
+        <LicencePanel />
+      ) : activeTab === "backups" ? (
+        <BackupsPanel client={client} />
       ) : activeTab === "returns" ? (
         <ReturnsTab client={client} currency={currency} />
       ) : activeTab === "override" ? (
         <OverridePasswordPanel client={client} />
       ) : activeTab === "account" ? (
         <MyAccountPanel client={client} operator={operator ?? null} />
-      ) : activeTab === "team" ? (
-        <PosUsersManager
-          client={client}
-          currency={currency}
-          rosterBridge={posAuthBridge}
-          operator={operator ?? null}
-        />
       ) : (
         <AppearanceTab />
       )}
@@ -136,6 +138,9 @@ interface BusinessDraft {
   countryCode: string;
   defaultCurrency: string;
   lowStockThreshold: string;
+  businessDayStartHour: string;
+  cashierDiscountLimitPercent: string;
+  requireRefundApproval: boolean;
 }
 
 function toBusinessDraft(settings: BusinessSettings): BusinessDraft {
@@ -149,6 +154,9 @@ function toBusinessDraft(settings: BusinessSettings): BusinessDraft {
     countryCode: settings.countryCode ?? "",
     defaultCurrency: settings.defaultCurrency,
     lowStockThreshold: String(settings.lowStockThreshold),
+    businessDayStartHour: String(settings.businessDayStartHour ?? 0),
+    cashierDiscountLimitPercent: String(settings.cashierDiscountLimitPercent ?? 100),
+    requireRefundApproval: settings.requireRefundApproval ?? false,
   };
 }
 
@@ -226,7 +234,11 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         countryCode: blankToNull(draft.countryCode),
         defaultCurrency: draft.defaultCurrency.trim().toUpperCase(),
         lowStockThreshold,
+        businessDayStartHour: Number(draft.businessDayStartHour),
+        cashierDiscountLimitPercent: Number(draft.cashierDiscountLimitPercent),
+        requireRefundApproval: draft.requireRefundApproval,
       });
+      setBusinessDay({ startHour: result.businessDayStartHour, timeZone: result.defaultTimezone });
       setSettings(result);
       setDraft(toBusinessDraft(result));
       toast.success(t("settings.ok.bizSaved"));
@@ -288,6 +300,45 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
               value={draft.lowStockThreshold}
               onChange={(event) => update({ lowStockThreshold: event.target.value })}
             />
+          </label>
+          <label className="field">
+            {t("settings.businessDayStart")}
+            <Select<string>
+              ariaLabel={t("settings.businessDayStart")}
+              value={draft.businessDayStartHour}
+              onChange={(value) => update({ businessDayStartHour: value })}
+              options={Array.from({ length: 24 }, (_, hour) => ({
+                value: String(hour),
+                label: hour === 0 ? t("settings.businessDayStartCalendar") : hourLabel(hour),
+              }))}
+            />
+            <small className="insight-hint">{t("settings.businessDayStartHint")}</small>
+          </label>
+          <label className="field">
+            {t("settings.discountLimit")}
+            <Select<string>
+              ariaLabel={t("settings.discountLimit")}
+              value={draft.cashierDiscountLimitPercent}
+              onChange={(value) => update({ cashierDiscountLimitPercent: value })}
+              options={[0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100].map((percent) => ({
+                value: String(percent),
+                label:
+                  percent === 100
+                    ? t("settings.discountLimitNone")
+                    : percent === 0
+                      ? t("settings.discountLimitZero")
+                      : t("settings.discountLimitPercent", { percent }),
+              }))}
+            />
+            <small className="insight-hint">{t("settings.discountLimitHint")}</small>
+          </label>
+          <label className="field settings-check">
+            <input
+              type="checkbox"
+              checked={draft.requireRefundApproval}
+              onChange={(event) => update({ requireRefundApproval: event.target.checked })}
+            />
+            {t("settings.refundApproval")}
           </label>
           <label className="field">
             {t("settings.contactEmail")}
@@ -1118,6 +1169,7 @@ function RegistersTab({ client }: { client: TenantCommerceClient }) {
 function AppearanceTab() {
   const { theme, setTheme, palette, setPalette, scale, setScale } = useTheme();
   const { lang, setLang, t } = useI18n();
+  const [tapSound, setTapSound] = useState(tapSoundEnabled);
 
   return (
     <section className="staff-card">
@@ -1164,6 +1216,17 @@ function AppearanceTab() {
         </label>
       </div>
       <p className="staff-empty settings-grid__wide">{t("settings.displaySizeHint")}</p>
+      <label className="field settings-check">
+        <input
+          type="checkbox"
+          checked={tapSound}
+          onChange={(event) => {
+            setTapSound(event.target.checked);
+            setTapSoundEnabled(event.target.checked);
+          }}
+        />
+        {t("settings.tapSound")}
+      </label>
 
       <div className="field settings-grid__wide" style={{ marginTop: "1rem" }}>
         <span>{t("settings.colorPalette")}</span>

@@ -120,7 +120,8 @@ export function registerActivityIpc(
   ipcMain.handle(ACTIVITY_IPC_CHANNELS.list, (event, query: unknown) => {
     assertTrustedSender(event, rendererUrl);
     const store = resolve();
-    if (!store) return { items: [] };
-    return { items: store.list(parseActivityListQuery(query)) };
+    if (!store) return { items: [], summary: { total: 0, warnings: 0, alerts: 0 } };
+    const parsed = parseActivityListQuery(query);
+    return { items: store.list(parsed), summary: store.summarize(parsed) };
   });
 }

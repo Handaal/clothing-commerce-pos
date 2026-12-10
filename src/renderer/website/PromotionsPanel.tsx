@@ -13,6 +13,8 @@ import { loadAllPromotions } from "./access";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
+import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 import { PromotionDetailDialog } from "./PromotionDetailDialog";
 import { PromotionEditor } from "./PromotionEditor";
 
@@ -218,42 +220,40 @@ export function PromotionsPanel({
                       </span>
                     </td>
                     <td className="end website-row-actions">
-                      <button
-                        className="link"
+                      <RowMenu
                         disabled={busyId !== null}
-                        onClick={() => setViewing(item.id)}
-                      >
-                        {t("website.promo.details")}
-                      </button>
-                      {canManage ? (
-                        <>
-                          <button
-                            className="link"
-                            disabled={busyId !== null}
-                            onClick={() => void openEdit(item.id)}
-                          >
-                            {t("website.promo.edit")}
-                          </button>
-                          <button
-                            className="link"
-                            disabled={busyId !== null}
-                            onClick={() =>
-                              item.status === "active" ? setPausing(item) : void toggle(item)
-                            }
-                          >
-                            {item.status === "active"
-                              ? t("website.promo.deactivate")
-                              : t("website.promo.activate")}
-                          </button>
-                          <button
-                            className="link link--danger"
-                            disabled={busyId !== null}
-                            onClick={() => setDeleting(item)}
-                          >
-                            {t("website.promo.delete")}
-                          </button>
-                        </>
-                      ) : null}
+                        items={[
+                          {
+                            key: "details",
+                            label: t("website.promo.details"),
+                            icon: <Icons.eye />,
+                            onSelect: () => setViewing(item.id),
+                          },
+                          canManage && {
+                            key: "edit",
+                            label: t("website.promo.edit"),
+                            icon: <Icons.edit />,
+                            onSelect: () => void openEdit(item.id),
+                          },
+                          canManage && {
+                            key: "toggle",
+                            label:
+                              item.status === "active"
+                                ? t("website.promo.deactivate")
+                                : t("website.promo.activate"),
+                            icon: <Icons.sync />,
+                            onSelect: () =>
+                              item.status === "active" ? setPausing(item) : void toggle(item),
+                          },
+                          canManage && {
+                            key: "delete",
+                            label: t("website.promo.delete"),
+                            icon: <Icons.trash />,
+                            danger: true,
+                            onSelect: () => setDeleting(item),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

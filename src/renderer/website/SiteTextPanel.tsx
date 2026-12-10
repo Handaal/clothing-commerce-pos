@@ -1,13 +1,15 @@
 import {
-  buildSiteTextRequest,
+  buildSiteTextDocument,
+  isArabicWebsiteOn,
   defaultSiteTextList,
-  isSiteTextFormDirty,
+  isSiteTextSharedKey,
   SITE_TEXT_FIELDS,
   SITE_TEXT_GROUPS,
   siteTextIssueMessage,
   siteTextPlaceholder,
   siteTextToForm,
   validateSiteTextForm,
+  type SiteText,
   type SiteTextFaqItem,
   type SiteTextForm,
   type SiteTextIssues,
@@ -40,21 +42,26 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
   const { t, lang } = useI18n();
   const language: SiteTextLanguage = lang === "ar" ? "ar" : "en";
   const toast = useToast();
-  const [saved, setSaved] = useState<SiteTextForm | null>(null);
-  const [form, setForm] = useState<SiteTextForm | null>(null);
+  // SDK 0.73: one form per website language, saved together as one document.
+  const [saved, setSaved] = useState<Forms | null>(null);
+  const [forms, setForms] = useState<Forms | null>(null);
+  const [editing, setEditing] = useState<SiteTextLanguage>("en");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [issues, setIssues] = useState<SiteTextIssues>({});
+  const [issues, setIssues] = useState<Record<SiteTextLanguage, SiteTextIssues>>({
+    en: {},
+    ar: {},
+  });
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError(null);
-    setForm(null);
+    setForms(null);
     try {
       const result = await client.getStorefrontSiteText();
-      const next = siteTextToForm(result.siteText);
+      const next = toForms(result.siteText);
       setSaved(next);
-      setForm(next);
+      setForms(next);
     } catch (err) {
       setLoadError(describeWebsiteError(err, t));
     }
@@ -75,36 +82,47 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
       </div>
     );
   }
-  if (!form || !saved) return <SkeletonLines lines={6} label={t("website.siteText.loading")} />;
+  if (!forms || !saved) return <SkeletonLines lines={6} label={t("website.siteText.loading")} />;
 
-  const current = form;
-  const dirty = isSiteTextFormDirty(current, saved);
+  const all = forms;
+  const current = all[editing];
+  const dirty =
+    JSON.stringify(buildSiteTextDocument(all.en, all.ar, all.arabicWebsite)) !==
+    JSON.stringify(buildSiteTextDocument(saved.en, saved.ar, saved.arabicWebsite));
+  const updateCurrent = (update: (f: SiteTextForm) => SiteTextForm) =>
+    setForms((f) => (f ? { ...f, [editing]: update(f[editing]) } : f));
+  const clearIssue = (key: SiteTextTextKey | SiteTextListKey) =>
+    setIssues((i) => ({ ...i, [editing]: { ...i[editing], [key]: undefined } }));
+  const placeholder = (key: SiteTextTextKey) =>
+    editing === "ar" ? siteTextPlaceholder(key, all.ar, all.en) : siteTextPlaceholder(key, current);
 
   function setText(key: SiteTextTextKey, value: string) {
-    setForm((f) => (f ? { ...f, texts: { ...f.texts, [key]: value } } : f));
-    setIssues((i) => ({ ...i, [key]: undefined }));
+    updateCurrent((f) => ({ ...f, texts: { ...f.texts, [key]: value } }));
+    clearIssue(key);
   }
   function setList(key: SiteTextListKey, value: SiteTextForm[SiteTextListKey]) {
-    setForm((f) => (f ? { ...f, [key]: value } : f));
-    setIssues((i) => ({ ...i, [key]: undefined }));
+    updateCurrent((f) => ({ ...f, [key]: value }));
+    clearIssue(key);
   }
 
   async function save() {
-    const next = validateSiteTextForm(current);
+    const next = { en: validateSiteTextForm(all.en), ar: validateSiteTextForm(all.ar) };
     setIssues(next);
-    if (Object.values(next).some(Boolean)) {
+    const bad = (["en", "ar"] as const).find((l) => Object.values(next[l]).some(Boolean));
+    if (bad) {
+      setEditing(bad);
       toast.error(t("website.err.fixFields"));
       return;
     }
     setSaving(true);
     try {
       const result = await client.updateStorefrontSiteText({
-        siteText: buildSiteTextRequest(current),
+        siteText: buildSiteTextDocument(all.en, all.ar, all.arabicWebsite),
         idempotencyKey: crypto.randomUUID(),
       });
-      const nextForm = siteTextToForm(result.siteText);
-      setSaved(nextForm);
-      setForm(nextForm);
+      const nextForms = toForms(result.siteText);
+      setSaved(nextForms);
+      setForms(nextForms);
       toast.success(t("website.siteText.saved"));
     } catch (err) {
       toast.error(describeWebsiteError(err, t));
@@ -114,13 +132,77 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
   }
 
   const issueText = (key: SiteTextTextKey | SiteTextListKey) => {
-    const issue = issues[key];
+    const issue = issues[editing][key];
     return issue ? siteTextIssueMessage(issue, language) : null;
   };
 
   return (
     <>
-      <p className="notice website-desk-intro">{t("website.siteText.intro")}</p>
+      {/* Languages card: the shopper-facing Arabic switch (SDK 0.75, off = English only) and which
+          website's text is being edited below. */}
+      <section className="staff-card site-text-languages" data-testid="website-site-text-languages">
+        <PanelHead
+          title={t("website.siteText.languagesTitle")}
+          intro={t("website.siteText.intro")}
+        />
+        <div className="site-text-languages__body">
+          <label className="site-text-switch-row">
+            <span className="site-text-switch-row__text">
+              <strong>{t("website.siteText.arabicWebsiteToggle")}</strong>
+              <small>
+                {t(
+                  all.arabicWebsite
+                    ? "website.siteText.arabicWebsiteOn"
+                    : "website.siteText.arabicWebsiteOff",
+                )}
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="pill-switch"
+              checked={all.arabicWebsite}
+              aria-checked={all.arabicWebsite}
+              disabled={saving}
+              data-testid="website-site-text-arabic-website"
+              onChange={(event) =>
+                setForms((f) => (f ? { ...f, arabicWebsite: event.target.checked } : f))
+              }
+            />
+          </label>
+          <div className="site-text-editing">
+            <span className="site-text-editing__label" id="site-text-editing-label">
+              {t("website.siteText.languageLabel")}
+            </span>
+            <div
+              className="segmented"
+              role="radiogroup"
+              aria-labelledby="site-text-editing-label"
+              data-testid="website-site-text-language"
+            >
+              {(["en", "ar"] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  role="radio"
+                  aria-checked={editing === l}
+                  className={editing === l ? "is-active" : undefined}
+                  data-testid={`website-site-text-language-${l}`}
+                  onClick={() => setEditing(l)}
+                >
+                  {t(l === "en" ? "website.siteText.editEnglish" : "website.siteText.editArabic")}
+                  {l === "ar" && !all.arabicWebsite ? (
+                    <span className="segmented__badge">{t("website.siteText.arabicHidden")}</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+          {editing === "ar" ? (
+            <p className="site-text-languages__note">{t("website.siteText.arabicIntro")}</p>
+          ) : null}
+        </div>
+      </section>
 
       {SITE_TEXT_GROUPS.map((group) => (
         <section
@@ -132,6 +214,8 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
           <div className="settings-grid">
             {group.fields.map((key) => {
               const def = SITE_TEXT_FIELDS[key];
+              // Email, WhatsApp and the link are the same on both websites: English tab only.
+              if (editing === "ar" && isSiteTextSharedKey(key)) return null;
               if (def.kind === "messages" || def.kind === "faq" || def.kind === "sections") {
                 const listKey = key as SiteTextListKey;
                 return (
@@ -141,6 +225,7 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
                     label={def.label[language]}
                     hint={def.hint?.[language]}
                     value={current[listKey]}
+                    language={editing}
                     onChange={(value) => setList(listKey, value)}
                     error={issueText(listKey)}
                     disabled={saving}
@@ -158,9 +243,13 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
                     <textarea
                       rows={3}
                       value={value}
-                      placeholder={siteTextPlaceholder(textKey, current)}
+                      placeholder={placeholder(textKey)}
                       disabled={saving}
-                      data-testid={`website-site-text-${key}`}
+                      data-testid={
+                        editing === "ar"
+                          ? `website-site-text-ar-${key}`
+                          : `website-site-text-${key}`
+                      }
                       onChange={(event) => setText(textKey, event.target.value)}
                     />
                   ) : (
@@ -168,9 +257,13 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
                       value={value}
                       type={def.kind === "email" ? "email" : "text"}
                       inputMode={def.kind === "phone" ? "numeric" : undefined}
-                      placeholder={siteTextPlaceholder(textKey, current)}
+                      placeholder={placeholder(textKey)}
                       disabled={saving}
-                      data-testid={`website-site-text-${key}`}
+                      data-testid={
+                        editing === "ar"
+                          ? `website-site-text-ar-${key}`
+                          : `website-site-text-${key}`
+                      }
                       onChange={(event) => setText(textKey, event.target.value)}
                     />
                   )}
@@ -218,8 +311,8 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
           confirmLabel={t("website.discard")}
           onCancel={() => setConfirmDiscard(false)}
           onConfirm={() => {
-            setForm(saved);
-            setIssues({});
+            setForms(saved);
+            setIssues({ en: {}, ar: {} });
             setConfirmDiscard(false);
           }}
         />
@@ -227,6 +320,17 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
     </>
   );
 }
+
+interface Forms {
+  en: SiteTextForm;
+  ar: SiteTextForm;
+  arabicWebsite: boolean;
+}
+const toForms = (document: SiteText): Forms => ({
+  en: siteTextToForm(document),
+  ar: siteTextToForm(document, "ar"),
+  arabicWebsite: isArabicWebsiteOn(document),
+});
 
 type ListValue = SiteTextForm[SiteTextListKey];
 
@@ -236,6 +340,7 @@ function ListEditor({
   label,
   hint,
   value,
+  language,
   onChange,
   error,
   disabled,
@@ -244,6 +349,7 @@ function ListEditor({
   label: string;
   hint?: string | undefined;
   value: ListValue;
+  language: SiteTextLanguage;
   onChange: (value: ListValue) => void;
   error: string | null;
   disabled: boolean;
@@ -264,7 +370,7 @@ function ListEditor({
             className="button button--quiet"
             disabled={disabled}
             data-testid={`${testId}-customize`}
-            onClick={() => onChange(defaultSiteTextList(fieldKey) as ListValue)}
+            onClick={() => onChange(defaultSiteTextList(fieldKey, language) as ListValue)}
           >
             {t("website.siteText.customize")}
           </button>

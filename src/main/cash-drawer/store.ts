@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import type {
   AdoptCashShiftInput,
+  CashDrawerCashier,
   CashDrawerSyncPhase,
   CloseCashShiftInput,
+  LocalCashMovement,
   LocalCashShift,
   OpenCashShiftInput,
+  RecordCashMovementInput,
 } from "../../shared/cash-drawer";
 import type { LocalDatabase } from "../offline/database";
 
@@ -37,6 +40,36 @@ interface Row {
   server_json: string | null;
 }
 
+interface MovementRow {
+  id: string;
+  shift_id: string;
+  register_id: string;
+  kind: "in" | "out";
+  amount_minor: number;
+  reason: string;
+  occurred_at: string;
+  operator_membership_id: string | null;
+  operator_name: string;
+  synced_at: string | null;
+  last_sync_error: string | null;
+}
+
+function movementView(row: MovementRow): LocalCashMovement {
+  return {
+    id: row.id,
+    shiftId: row.shift_id,
+    registerId: row.register_id,
+    kind: row.kind,
+    amountMinor: Number(row.amount_minor),
+    reason: row.reason,
+    occurredAt: row.occurred_at,
+    operatorMembershipId: row.operator_membership_id,
+    operatorName: row.operator_name,
+    syncedAt: row.synced_at,
+    lastSyncError: row.last_sync_error,
+  };
+}
+
 function view(row: Row): LocalCashShift {
   return {
     id: row.id,
@@ -60,9 +93,10 @@ function view(row: Row): LocalCashShift {
 }
 
 /**
- * Device-local till cash drawer shifts. The opening and closing counts are written here first, so the
+ * Device-local cashier cash drawer shifts. The opening and closing counts are written here first, so the
  * cashier can start and end a shift with or without a connection; the renderer then sends them to the API
- * in order (open, then close) and records the server's answer. One open shift per till.
+ * in order (open, then close) and records the server's answer. One open shift per cashier: several
+ * cashiers may each have their own shift on this till.
  */
 export class CashDrawerStore {
   constructor(
@@ -85,18 +119,33 @@ export class CashDrawerStore {
     return row;
   }
 
-  current(registerId: string): LocalCashShift | null {
-    const row = this.connection
-      .prepare(
-        "SELECT * FROM local_cash_shift WHERE register_id = ? AND closed_at IS NULL ORDER BY opened_at DESC LIMIT 1",
-      )
-      .get(registerId) as Row | undefined;
+  current(cashier: CashDrawerCashier): LocalCashShift | null {
+    // A cashier is their staff id; without one (an offline unlock that had no id) the name shown.
+    const row = (
+      cashier.membershipId
+        ? this.connection
+            .prepare(
+              `SELECT * FROM local_cash_shift WHERE opened_by_membership_id = ? AND closed_at IS NULL
+               ORDER BY opened_at DESC LIMIT 1`,
+            )
+            .get(cashier.membershipId)
+        : this.connection
+            .prepare(
+              `SELECT * FROM local_cash_shift WHERE opened_by_membership_id IS NULL
+                 AND opened_by_name = ? AND closed_at IS NULL ORDER BY opened_at DESC LIMIT 1`,
+            )
+            .get(cashier.name)
+    ) as Row | undefined;
     return row ? view(row) : null;
+  }
+
+  private cashierOf(input: { operatorMembershipId: string | null; operatorName: string }) {
+    return { membershipId: input.operatorMembershipId, name: input.operatorName };
   }
 
   open(input: OpenCashShiftInput): LocalCashShift {
     return this.database.transaction(() => {
-      if (this.current(input.registerId)) throw new CashDrawerError("SHIFT_ALREADY_OPEN");
+      if (this.current(this.cashierOf(input))) throw new CashDrawerError("SHIFT_ALREADY_OPEN");
       const id = randomUUID();
       const at = this.now().toISOString();
       this.connection
@@ -123,9 +172,9 @@ export class CashDrawerStore {
 
   close(input: CloseCashShiftInput): LocalCashShift {
     return this.database.transaction(() => {
+      // The shift is the cashier's; it may be ended on this till by them or a colleague counting for them.
       const row = this.find(input.shiftId);
-      if (!row || row.register_id !== input.registerId || row.closed_at !== null)
-        throw new CashDrawerError("NO_OPEN_SHIFT");
+      if (!row || row.closed_at !== null) throw new CashDrawerError("NO_OPEN_SHIFT");
       const at = this.now().toISOString();
       this.connection
         .prepare(
@@ -150,7 +199,8 @@ export class CashDrawerStore {
     return this.database.transaction(() => {
       const known = this.find(input.id);
       if (known) return view(known);
-      if (this.current(input.registerId)) throw new CashDrawerError("SHIFT_ALREADY_OPEN");
+      if (this.current({ membershipId: input.openedByMembershipId, name: input.openedByName }))
+        throw new CashDrawerError("SHIFT_ALREADY_OPEN");
       const at = this.now().toISOString();
       this.connection
         .prepare(
@@ -181,6 +231,9 @@ export class CashDrawerStore {
         .prepare(
           `SELECT * FROM local_cash_shift
            WHERE open_synced_at IS NULL OR (closed_at IS NOT NULL AND close_synced_at IS NULL)
+              OR EXISTS (SELECT 1 FROM local_cash_movement m
+                         WHERE m.shift_id = local_cash_shift.id AND m.synced_at IS NULL
+                           AND m.last_sync_error IS NULL)
            ORDER BY opened_at, id`,
         )
         .all() as unknown as Row[]
@@ -208,6 +261,72 @@ export class CashDrawerStore {
       )
       .run(at, serverJson, at, id);
     return view(this.require(id));
+  }
+
+  /** Cash in / cash out on an open shift (the shift may be anyone's; the operator is who handed it). */
+  recordMovement(input: RecordCashMovementInput): LocalCashMovement {
+    return this.database.transaction(() => {
+      const shift = this.find(input.shiftId);
+      if (!shift || shift.closed_at !== null) throw new CashDrawerError("NO_OPEN_SHIFT");
+      const id = randomUUID();
+      const at = this.now().toISOString();
+      this.connection
+        .prepare(
+          `INSERT INTO local_cash_movement(id, shift_id, register_id, kind, amount_minor, reason,
+             occurred_at, operator_membership_id, operator_name, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.shiftId,
+          input.registerId,
+          input.kind,
+          input.amountMinor,
+          input.reason,
+          at,
+          input.operatorMembershipId,
+          input.operatorName,
+          at,
+        );
+      return movementView(
+        this.connection
+          .prepare("SELECT * FROM local_cash_movement WHERE id = ?")
+          .get(id) as unknown as MovementRow,
+      );
+    });
+  }
+
+  movements(shiftId: string): readonly LocalCashMovement[] {
+    return (
+      this.connection
+        .prepare("SELECT * FROM local_cash_movement WHERE shift_id = ? ORDER BY occurred_at, id")
+        .all(shiftId) as unknown as MovementRow[]
+    ).map(movementView);
+  }
+
+  /** The server took a cash move; keep its latest view of the shift. */
+  markMovementSynced(id: string, serverJson: string): void {
+    const row = this.connection
+      .prepare("SELECT shift_id FROM local_cash_movement WHERE id = ?")
+      .get(id) as { shift_id: string } | undefined;
+    if (!row) throw new CashDrawerError("SHIFT_NOT_FOUND");
+    const at = this.now().toISOString();
+    this.database.transaction(() => {
+      this.connection
+        .prepare(
+          "UPDATE local_cash_movement SET synced_at = ?, last_sync_error = NULL WHERE id = ?",
+        )
+        .run(at, id);
+      this.connection
+        .prepare("UPDATE local_cash_shift SET server_json = ?, updated_at = ? WHERE id = ?")
+        .run(serverJson, at, row.shift_id);
+    });
+  }
+
+  recordMovementError(id: string, message: string): void {
+    this.connection
+      .prepare("UPDATE local_cash_movement SET last_sync_error = ? WHERE id = ?")
+      .run(message.slice(0, 500), id);
   }
 
   recordSyncError(id: string, message: string): void {

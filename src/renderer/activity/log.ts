@@ -59,9 +59,25 @@ export function logActivity(input: LogInput): void {
     severity: input.severity ?? "info",
     details: input.details ?? null,
   };
-  void api.append(event).catch(() => {
-    // Best-effort: ignore persistence failures.
-  });
+  void api.append(event).then(
+    () => {
+      for (const listener of recordedListeners) listener();
+    },
+    () => {
+      // Best-effort: ignore persistence failures.
+    },
+  );
+}
+
+const recordedListeners = new Set<() => void>();
+
+// Notified after each event is durably stored, so a visible Activity desk can refresh its counts and
+// rows live. Every activity line is written through logActivity, so this sees all of them.
+export function onActivityRecorded(listener: () => void): () => void {
+  recordedListeners.add(listener);
+  return () => {
+    recordedListeners.delete(listener);
+  };
 }
 
 const MAX_LABEL_LENGTH = 80;

@@ -1,19 +1,27 @@
-# Current POS work — December 8, 2026
+# Current POS work — December 9, 2026
 
-Local baseline: SDK `0.69.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+Local baseline: SDK `0.70.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
 emergency offline cash sales. Later working-tree changes are not asserted to be merged/released.
 [README](../README.md) covers configuration and durable sale recovery.
 
-## Cash drawer count per shift (SDK 0.69)
+## Cash drawer count per shift (SDK 0.69; per cashier and business day since 0.70)
 
-The cashier counts the cash in the till's drawer before the first sale and again to end the shift.
+Each signed-in cashier counts the cash in the drawer before their first sale and again to end the shift.
 `src/renderer/cash-drawer/CashDrawerGate.tsx` wraps the three selling screens in `App.tsx` (connected
-register, offline mode with a session, offline PIN unlock): with no open shift on this till the
-selling screen is replaced by "Count the cash drawer"; the other desks stay reachable. "End shift" sits
+register, offline mode with a session, offline PIN unlock): with no open shift for the signed-in cashier
+the selling screen is replaced by "<name>, count the cash drawer"; the other desks stay reachable. "End shift" sits
 in the selling header and is disabled while a cart, return or lock is in progress.
 
-- **One shift per till**, not per cashier: cashiers who swap mid-shift share the drawer; the opener and
-  closer are both recorded.
+- **One shift per cashier** (owner decision 2026-12-09, as in Modar): several cashiers may each have a
+  shift open on one till; `bridge.current(cashier)` looks it up by staff id (or name for an offline unlock
+  without one), local SQLite migration 27 allows one open shift per cashier. Cash is attributed to the
+  cashier's own sales, balance payments and refunds.
+- **Business day** (`src/renderer/business-day.ts`): the start hour and time zone come from the POS
+  context (`business.tenant.businessDayStartHour` / `timezone`) and Settings → Business "Business day
+  starts at". Once the shift's day is over (server `businessDayEndsAt`, else worked out on the till) the
+  selling screen says "The business day is over" until the cashier counts and ends the shift. Report
+  default dates follow the business day; the Cash drawer report lists shifts by cashier with "Day ended,
+  not closed".
 - **Blind close:** the expected amount is shown only after the closing count is entered.
 - **Offline:** the count is written first to the till's SQLite (`local_cash_shift`, schema v26,
   `src/main/cash-drawer/store.ts`, fixed IPC `cash-drawer:*`), with an id and times made on the till.

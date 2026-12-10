@@ -3,20 +3,24 @@ import type { CashShift, TenantCommerceClient } from "@shifted/clothing-commerce
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { CashDrawerBridge, LocalCashShift } from "../../shared/cash-drawer";
+import type { CashDrawerBridge, LocalCashMovement, LocalCashShift } from "../../shared/cash-drawer";
 import { I18nProvider } from "../shell/i18n";
+import { ToastProvider } from "../shell/Toast";
 import { CashDrawerGate } from "./CashDrawerGate";
 
 const REGISTER = "4b000000-0000-4000-8000-000000000001";
 const MEMBER = "2a000012-0000-4000-8000-000000000002";
+const OTHER_MEMBER = "2a000012-0000-4000-8000-000000000003";
 
 afterEach(cleanup);
 
 // In-memory stand-in for the till's saved shifts (the real one is SQLite in the main process).
 function memoryBridge(): CashDrawerBridge & { rows: LocalCashShift[] } {
   const rows: LocalCashShift[] = [];
+  const moves: LocalCashMovement[] = [];
   let tick = 0;
-  const at = () => new Date(Date.UTC(2026, 11, 8, 9, tick++)).toISOString();
+  // Shifts open "now" (the gate checks the real clock for the end of the business day).
+  const at = () => new Date(Date.now() + tick++ * 1000).toISOString();
   const update = (id: string, patch: Partial<LocalCashShift>) => {
     const index = rows.findIndex((row) => row.id === id);
     rows[index] = { ...rows[index]!, ...patch };
@@ -24,8 +28,14 @@ function memoryBridge(): CashDrawerBridge & { rows: LocalCashShift[] } {
   };
   return {
     rows,
-    current: async (registerId) =>
-      rows.find((row) => row.registerId === registerId && row.closedAt === null) ?? null,
+    current: async (cashier) =>
+      rows.find(
+        (row) =>
+          row.closedAt === null &&
+          (cashier.membershipId
+            ? row.openedByMembershipId === cashier.membershipId
+            : row.openedByMembershipId === null && row.openedByName === cashier.name),
+      ) ?? null,
     open: async (input) => {
       const row: LocalCashShift = {
         id: `7c000000-0000-4000-8000-00000000000${rows.length}`,
@@ -72,6 +82,23 @@ function memoryBridge(): CashDrawerBridge & { rows: LocalCashShift[] } {
     recordSyncError: async (id, message) => {
       update(id, { lastSyncError: message });
     },
+    recordMovement: async (input) => {
+      const move = {
+        ...input,
+        id: `7d000000-0000-4000-8000-00000000000${moves.length}`,
+        occurredAt: at(),
+        syncedAt: null,
+        lastSyncError: null,
+      };
+      moves.push(move);
+      return move;
+    },
+    movements: async (shiftId) => moves.filter((move) => move.shiftId === shiftId),
+    markMovementSynced: async (id) => {
+      const move = moves.find((m) => m.id === id);
+      if (move) Object.assign(move, { syncedAt: at() });
+    },
+    recordMovementError: async () => undefined,
   };
 }
 
@@ -84,6 +111,7 @@ function serverShift(local: LocalCashShift, counted: number | null): CashShift {
     branchName: "Main",
     currency: "EGP",
     status: counted === null ? "open" : "closed",
+    overdue: false,
     openedAt: local.openedAt,
     openedByMembershipId: MEMBER,
     openedByName: "Mona",
@@ -100,6 +128,9 @@ function serverShift(local: LocalCashShift, counted: number | null): CashShift {
     cashRefundsMinor: 5_000,
     expectedCashMinor: local.openingCashMinor + 25_000,
     differenceMinor: counted === null ? null : counted - (local.openingCashMinor + 25_000),
+    cashInMinor: 0,
+    cashOutMinor: 0,
+    movements: [],
   };
 }
 
@@ -107,24 +138,27 @@ function renderGate(
   bridge: CashDrawerBridge,
   client: TenantCommerceClient | null,
   online: boolean,
+  operator: { membershipId: string | null; name: string } = { membershipId: MEMBER, name: "Mona" },
 ) {
   return render(
     <I18nProvider>
-      <CashDrawerGate
-        bridge={bridge}
-        registerId={REGISTER}
-        currency="EGP"
-        operator={{ membershipId: MEMBER, name: "Mona" }}
-        client={client}
-        online={online}
-      >
-        {(drawer) => (
-          <div>
-            {drawer.openScreen ?? <p>selling screen</p>}
-            {drawer.endShiftButton}
-          </div>
-        )}
-      </CashDrawerGate>
+      <ToastProvider>
+        <CashDrawerGate
+          bridge={bridge}
+          registerId={REGISTER}
+          currency="EGP"
+          operator={operator}
+          client={client}
+          online={online}
+        >
+          {(drawer) => (
+            <div>
+              {drawer.openScreen ?? <p>selling screen</p>}
+              {drawer.endShiftButton}
+            </div>
+          )}
+        </CashDrawerGate>
+      </ToastProvider>
     </I18nProvider>,
   );
 }
@@ -134,7 +168,7 @@ describe("cash drawer gate", () => {
     const bridge = memoryBridge();
     renderGate(bridge, null, false);
 
-    expect(await screen.findByText("Count the cash drawer")).toBeTruthy();
+    expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
     expect(screen.queryByText("selling screen")).toBeNull();
     fireEvent.change(screen.getByLabelText(/Cash in the drawer/), { target: { value: "500" } });
     fireEvent.click(screen.getByRole("button", { name: "Start selling" }));
@@ -152,7 +186,7 @@ describe("cash drawer gate", () => {
     expect(await screen.findByText(/Saved on this till/)).toBeTruthy();
     expect(bridge.rows[0]).toMatchObject({ countedCashMinor: 74_050 });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(await screen.findByText("Count the cash drawer")).toBeTruthy();
+    expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
   });
 
   it("sends the counts when online and shows how far the drawer is off", async () => {
@@ -195,19 +229,67 @@ describe("cash drawer gate", () => {
     expect(bridge.rows[0]?.closeSyncedAt).not.toBeNull();
   });
 
+  it("gives each cashier their own shift on the same till", async () => {
+    const bridge = memoryBridge();
+    await bridge.open({
+      registerId: REGISTER,
+      currency: "EGP",
+      openingCashMinor: 10_000,
+      operatorMembershipId: MEMBER,
+      operatorName: "Mona",
+      note: null,
+    });
+    renderGate(bridge, null, false, { membershipId: OTHER_MEMBER, name: "Omar" });
+    // Mona's open shift does not let Omar sell: he counts and starts his own.
+    expect(await screen.findByText("Omar, count the cash drawer")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Cash in the drawer/), { target: { value: "200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start selling" }));
+    expect(await screen.findByText("selling screen")).toBeTruthy();
+    expect(bridge.rows.filter((row) => row.closedAt === null)).toHaveLength(2);
+  });
+
+  it("stops selling once the shift's business day is over until the drawer is counted", async () => {
+    const bridge = memoryBridge();
+    const opened = await bridge.open({
+      registerId: REGISTER,
+      currency: "EGP",
+      openingCashMinor: 10_000,
+      operatorMembershipId: MEMBER,
+      operatorName: "Mona",
+      note: null,
+    });
+    // Opened two days ago: its business day ended long since.
+    bridge.rows[0] = { ...opened, openedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() };
+    renderGate(bridge, null, false);
+
+    expect(await screen.findByText("The business day is over")).toBeTruthy();
+    expect(screen.queryByText("selling screen")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Count and end shift" }));
+    fireEvent.change(await screen.findByLabelText(/Cash in the drawer/), {
+      target: { value: "100" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /End shift with/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    // A new day: the cashier counts the drawer for a new shift.
+    expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
+    expect(bridge.rows[0]).toMatchObject({ countedCashMinor: 10_000 });
+  });
+
   it("passes straight through on a till with no local drawer storage", () => {
     render(
       <I18nProvider>
-        <CashDrawerGate
-          bridge={undefined}
-          registerId={REGISTER}
-          currency="EGP"
-          operator={{ membershipId: null, name: "Mona" }}
-          client={null}
-          online={false}
-        >
-          {(drawer) => drawer.openScreen ?? <p>selling screen</p>}
-        </CashDrawerGate>
+        <ToastProvider>
+          <CashDrawerGate
+            bridge={undefined}
+            registerId={REGISTER}
+            currency="EGP"
+            operator={{ membershipId: null, name: "Mona" }}
+            client={null}
+            online={false}
+          >
+            {(drawer) => drawer.openScreen ?? <p>selling screen</p>}
+          </CashDrawerGate>
+        </ToastProvider>
       </I18nProvider>,
     );
     expect(screen.getByText("selling screen")).toBeTruthy();

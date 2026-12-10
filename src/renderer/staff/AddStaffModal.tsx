@@ -11,12 +11,11 @@ import type { PosAuthBridge, PosRole } from "../../shared/pos-auth";
 import { isPosPinFormat } from "../../shared/pos-auth";
 import { classifyCommerceError } from "../commerce/errors";
 import { currencySymbol, parseMajorToMinor } from "../money";
-import { pickPosScope } from "../settings/PosUsersManager";
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { useModalA11y } from "../shell/useModalA11y";
 import { normalizeUsername } from "./owners";
-import { pickPosRole } from "./posRole";
+import { pickPosRole, pickPosScope } from "./posRole";
 
 // Admin flow for adding a staff member. There are exactly two kinds of staff and neither uses an email:
 //  - "staff"  — no system access. Exists only so they can be clocked in/out and paid (createStaffWithoutLogin).

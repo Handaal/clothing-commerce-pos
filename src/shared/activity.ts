@@ -50,8 +50,16 @@ export interface ActivityListQuery {
   readonly limit?: number;
 }
 
+// Exact counts over the whole filtered range (the item list itself is capped).
+export interface ActivitySummary {
+  readonly total: number;
+  readonly warnings: number;
+  readonly alerts: number;
+}
+
 export interface ActivityListResult {
   readonly items: readonly ActivityEvent[];
+  readonly summary: ActivitySummary;
 }
 
 export interface ActivityBridge {

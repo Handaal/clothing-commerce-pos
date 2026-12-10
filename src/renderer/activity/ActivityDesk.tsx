@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ACTIVITY_CATEGORIES,
@@ -6,6 +6,7 @@ import {
   type ActivityCategory,
   type ActivityEvent,
   type ActivitySeverity,
+  type ActivitySummary,
 } from "../../shared/activity";
 import { useExportSource } from "../export/ExportContext";
 import { joinSubtitle, rangeSubtitle } from "../export/helpers";
@@ -14,6 +15,7 @@ import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
 import { formatDateTime } from "../format";
+import { onActivityRecorded } from "./log";
 
 // The client-only activity ledger. Every click, navigation and domain event recorded on this device is
 // browsable here with who did it, when, and a comprehensive description. Modeled on the shifted-cafe-v2
@@ -31,6 +33,23 @@ function daysAgo(days: number): string {
   date.setDate(date.getDate() - days);
   return toDateInput(date);
 }
+
+// The filter dates are local calendar days; events are stored as UTC instants. Send the local day's
+// exact start/end instants so an event at 1 AM local is not filed under the previous (UTC) day.
+function localDayStart(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(year ?? 0, (month ?? 1) - 1, date ?? 1, 0, 0, 0, 0).toISOString();
+}
+
+function localDayEnd(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(year ?? 0, (month ?? 1) - 1, date ?? 1, 23, 59, 59, 999).toISOString();
+}
+
+// Coalesce bursts of new events (a click plus the navigation it causes) into one refresh.
+const LIVE_REFRESH_DELAY_MS = 400;
+
+const EMPTY_SUMMARY: ActivitySummary = { total: 0, warnings: 0, alerts: 0 };
 
 function formatInstant(iso: string, locale: string): string {
   return formatDateTime(iso, locale);
@@ -67,11 +86,15 @@ export function ActivityDesk({
 }) {
   const { t, locale } = useI18n();
   const [events, setEvents] = useState<readonly ActivityEvent[]>([]);
+  const [summary, setSummary] = useState<ActivitySummary>(EMPTY_SUMMARY);
   const [from, setFrom] = useState(daysAgo(7));
   const [to, setTo] = useState(toDateInput(new Date()));
   const [severity, setSeverity] = useState<"" | ActivitySeverity>("");
   const [category, setCategory] = useState<"" | ActivityCategory>("");
   const [search, setSearch] = useState("");
+  // The search actually in force. Typing alone does not filter (Apply/Enter does), and live refreshes
+  // must keep using the applied text rather than a half-typed one.
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,37 +103,77 @@ export function ActivityDesk({
     [t],
   );
 
-  const load = useCallback(async () => {
-    if (!bridge) {
-      setError(t("activity.unavailable"));
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await bridge.list({
-        from,
-        to,
-        ...(severity ? { severity } : {}),
-        ...(category ? { category } : {}),
-        ...(search.trim() ? { search: search.trim() } : {}),
-      });
-      setEvents(result.items);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("activity.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
-  }, [bridge, from, to, severity, category, search, t]);
+  // Drops responses from superseded requests so a slow older read never overwrites a newer one.
+  const requestSeq = useRef(0);
 
-  // Reload whenever a structured filter changes. Free-text search is applied explicitly (button/Enter)
-  // so it does not fire on every keystroke.
+  const load = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!bridge) {
+        setError(t("activity.unavailable"));
+        setLoading(false);
+        return;
+      }
+      const seq = ++requestSeq.current;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const result = await bridge.list({
+          from: localDayStart(from),
+          to: localDayEnd(to),
+          ...(severity ? { severity } : {}),
+          ...(category ? { category } : {}),
+          ...(appliedSearch ? { search: appliedSearch } : {}),
+        });
+        if (seq !== requestSeq.current) return;
+        setEvents(result.items);
+        // An older main process (not yet restarted) returns no summary; count the rows as a fallback.
+        setSummary(
+          result.summary ?? {
+            total: result.items.length,
+            warnings: result.items.filter((item) => item.severity === "warning").length,
+            alerts: result.items.filter((item) => item.severity === "alert").length,
+          },
+        );
+        setError(null);
+      } catch (caught) {
+        if (seq !== requestSeq.current || silent) return;
+        setError(caught instanceof Error ? caught.message : t("activity.loadFailed"));
+      } finally {
+        if (seq === requestSeq.current && !silent) setLoading(false);
+      }
+    },
+    [bridge, from, to, severity, category, appliedSearch, t],
+  );
+
+  // Reload whenever a filter (or the applied search) changes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading transition for an external read
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- search is applied manually, not reactively
-  }, [bridge, from, to, severity, category]);
+  }, [load]);
+
+  // Live: every newly recorded event refreshes the counts and rows quietly (no skeleton flash).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = onActivityRecorded(() => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void load({ silent: true });
+      }, LIVE_REFRESH_DELAY_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [load]);
+
+  const applySearch = () => {
+    const next = search.trim();
+    if (next === appliedSearch) void load();
+    else setAppliedSearch(next);
+  };
 
   // Export (PDF / Excel) from the header menu, like the shifted-cafe-v2 activity page.
   useExportSource(() => ({
@@ -119,7 +182,7 @@ export function ActivityDesk({
       rangeSubtitle(from, to, t),
       severity ? t(SEVERITY_LABEL_KEYS[severity]) : null,
       category ? t(CATEGORY_LABEL_KEYS[category]) : null,
-      search.trim() || null,
+      appliedSearch || null,
     ),
     filename: `activity ${from}_${to}`,
     landscape: true,
@@ -146,11 +209,6 @@ export function ActivityDesk({
       },
     ],
   }));
-  const summary = useMemo(() => {
-    const alerts = events.filter((event) => event.severity === "alert").length;
-    const warnings = events.filter((event) => event.severity === "warning").length;
-    return { total: events.length, alerts, warnings };
-  }, [events]);
 
   return (
     <main className="staff-shell">
@@ -198,11 +256,11 @@ export function ActivityDesk({
               placeholder={t("activity.searchPlaceholder")}
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") void load();
+                if (event.key === "Enter") applySearch();
               }}
             />
           </label>
-          <button className="button button--quiet" onClick={() => void load()} disabled={loading}>
+          <button className="button button--quiet" onClick={applySearch} disabled={loading}>
             {t("activity.apply")}
           </button>
         </div>
@@ -272,6 +330,11 @@ export function ActivityDesk({
           </table>
         </div>
         {loading ? <SkeletonTable rows={6} cols={4} label={t("activity.loading")} /> : null}
+        {!loading && summary.total > events.length && events.length > 0 ? (
+          <p className="staff-empty">
+            {t("activity.showingLatest", { shown: events.length, total: summary.total })}
+          </p>
+        ) : null}
         {!loading && events.length === 0 ? (
           <p className="staff-empty">{t("activity.noneRange")}</p>
         ) : null}

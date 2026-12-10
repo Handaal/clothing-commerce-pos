@@ -1,4 +1,4 @@
-import type { ReceiptDesign } from "@shifted/clothing-commerce-sdk";
+import type { CashShift, ReceiptDesign } from "@shifted/clothing-commerce-sdk";
 
 import { formatDateTime } from "../format";
 import type { ReceiptIdentity } from "../pos/receipt-identity";
@@ -80,6 +80,16 @@ function note(locale: string, en: string, ar: string): string {
   return (locale.startsWith("ar") ? ar.trim() || en.trim() : en.trim() || ar.trim()).trim();
 }
 
+function formatRate(rate: number): string {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(rate);
+}
+
+/** The VAT inside a VAT-inclusive total, or null when the design does not print tax lines. */
+export function vatIncluded(totalMinor: number, design: ReceiptDesign): number | null {
+  if (!design.showTaxLines || !(design.taxRatePercent > 0)) return null;
+  return Math.round((totalMinor * design.taxRatePercent) / (100 + design.taxRatePercent));
+}
+
 export function composeReceipt(
   sale: ReceiptSale,
   identity: ReceiptIdentity | null,
@@ -158,6 +168,16 @@ export function composeReceipt(
     "lg",
     true,
   );
+  // SDK 0.71: prices include VAT; show the part of the total that is VAT (a VAT-registered shop).
+  const tax = vatIncluded(sale.totalMinor, design);
+  if (tax !== null) {
+    pair(t("receipt.beforeTaxLabel"), receiptAmount(sale.totalMinor - tax), "sm");
+    pair(
+      t("receipt.taxLabel", { rate: formatRate(design.taxRatePercent) }),
+      receiptAmount(tax),
+      "sm",
+    );
+  }
 
   // How it was paid.
   if (sale.payments.length > 0 || (sale.balanceMinor ?? 0) > 0) {
@@ -188,5 +208,98 @@ export function composeReceipt(
     blocks.push({ kind: "barcode", value: sale.orderNumber });
   }
   text(t("receipt.poweredBy"), "sm");
+  return blocks;
+}
+
+/**
+ * The end-of-shift report (SDK 0.71, like the Modar cafe POS): printed when a shift ends and again from the
+ * cash drawer report. Same paper and printer as receipts. Figures come from the server's view of the shift.
+ */
+export function composeShiftReport(
+  shift: CashShift,
+  identity: ReceiptIdentity | null,
+  design: ReceiptDesign,
+  { t, locale }: { t: Translate; locale: string },
+): readonly ReceiptBlock[] {
+  const blocks: ReceiptBlock[] = [];
+  const pair = (label: string, value: string, size: ReceiptTextSize = "md", bold = false) =>
+    blocks.push({ kind: "pair", label, value, size, bold });
+  const rule = () => {
+    if (blocks.length > 0 && blocks.at(-1)?.kind !== "rule") blocks.push({ kind: "rule" });
+  };
+  const signed = (minor: number) =>
+    minor < 0 ? `\u2066-${receiptAmount(-minor)}\u2069` : receiptAmount(minor);
+  const method = (key: string) => (METHOD_KEYS[key] ? t(METHOD_KEYS[key]!) : key);
+
+  if (design.showLogo) blocks.push({ kind: "logo" });
+  if (identity) blocks.push({ kind: "text", text: identity.businessName, size: "lg", bold: true });
+  blocks.push({ kind: "text", text: t("shiftReport.title"), size: "lg", bold: true });
+  rule();
+  if (shift.shiftNumber) pair(t("shiftReport.number"), `#${shift.shiftNumber}`, "md", true);
+  pair(t("shiftReport.till"), shift.registerName);
+  pair(t("shiftReport.cashier"), shift.openedByName ?? "—");
+  pair(t("shiftReport.opened"), formatDateTime(shift.openedAt, locale));
+  if (shift.closedAt) pair(t("shiftReport.closed"), formatDateTime(shift.closedAt, locale));
+  if (shift.status === "closed_without_count")
+    blocks.push({ kind: "text", text: t("shiftReport.notCounted"), size: "md", bold: true });
+
+  const summary = shift.summary;
+  if (summary) {
+    rule();
+    blocks.push({ kind: "text", text: t("shiftReport.sales"), size: "md", bold: true });
+    for (const row of summary.salesByMethod)
+      pair(method(row.method), receiptAmount(row.amountMinor));
+    pair(t("shiftReport.salesTotal"), receiptAmount(summary.salesTotalMinor), "md", true);
+    if (summary.refundsTotalMinor > 0) {
+      for (const row of summary.refundsByMethod)
+        pair(t("shiftReport.refundBy", { method: method(row.method) }), signed(-row.amountMinor));
+    }
+    pair(t("shiftReport.net"), receiptAmount(summary.netSalesMinor), "md", true);
+    rule();
+    pair(t("shiftReport.orders"), String(summary.saleCount));
+    if (summary.returnCount > 0) pair(t("shiftReport.returns"), String(summary.returnCount));
+    pair(t("shiftReport.items"), String(summary.itemsSold));
+    if (summary.discountsMinor > 0)
+      pair(t("shiftReport.discounts"), receiptAmount(summary.discountsMinor));
+  }
+
+  rule();
+  blocks.push({ kind: "text", text: t("shiftReport.cash"), size: "md", bold: true });
+  pair(t("shiftReport.opening"), receiptAmount(shift.openingCashMinor));
+  pair(t("shiftReport.cashSales"), receiptAmount(shift.cashSalesMinor));
+  if (shift.cashCustomerPaymentsMinor > 0)
+    pair(t("shiftReport.cashPayments"), receiptAmount(shift.cashCustomerPaymentsMinor));
+  if (shift.cashRefundsMinor > 0)
+    pair(t("shiftReport.cashRefunds"), signed(-shift.cashRefundsMinor));
+  if (shift.cashInMinor > 0) pair(t("shiftReport.cashIn"), receiptAmount(shift.cashInMinor));
+  if (shift.cashOutMinor > 0) pair(t("shiftReport.cashOut"), signed(-shift.cashOutMinor));
+  pair(t("shiftReport.expected"), receiptAmount(shift.expectedCashMinor), "md", true);
+  if (shift.countedCashMinor !== null) {
+    pair(t("shiftReport.counted"), receiptAmount(shift.countedCashMinor), "md", true);
+    const difference = shift.differenceMinor ?? 0;
+    pair(
+      difference === 0
+        ? t("shiftReport.balanced")
+        : difference > 0
+          ? t("shiftReport.over")
+          : t("shiftReport.short"),
+      signed(difference),
+      "md",
+      true,
+    );
+  }
+  if (shift.movements.length > 0) {
+    rule();
+    blocks.push({ kind: "text", text: t("shiftReport.moves"), size: "md", bold: true });
+    for (const move of shift.movements)
+      pair(
+        `${move.kind === "in" ? t("shiftReport.in") : t("shiftReport.out")} · ${move.reason}`,
+        move.kind === "in" ? receiptAmount(move.amountMinor) : signed(-move.amountMinor),
+        "sm",
+      );
+  }
+  rule();
+  blocks.push({ kind: "text", text: t("shiftReport.signature"), size: "sm" });
+  blocks.push({ kind: "text", text: t("receipt.poweredBy"), size: "sm" });
   return blocks;
 }

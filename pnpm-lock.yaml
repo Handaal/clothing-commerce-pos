@@ -18,8 +18,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@shifted/clothing-commerce-sdk':
-        specifier: file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz
-        version: file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz
+        specifier: file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz
+        version: file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz
       html2canvas:
         specifier: 1.4.1
         version: 1.4.1
@@ -513,9 +513,9 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@shifted/clothing-commerce-sdk@file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz':
-    resolution: {integrity: sha512-bm07gQHdwdKVVlhKJ7gxPu8Z37kXO/r034AXqBG9vDZxQAbdZsD8qRROIVtrxmJIGORBEiEKSYYGxbIBFXsGsA==, tarball: file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz}
-    version: 0.69.0
+  '@shifted/clothing-commerce-sdk@file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz':
+    resolution: {integrity: sha512-Q1Z/KGxRKTLtUeoOJUI7PugCKCuIGbNYO2R0HCrANCkV5Kq0PG4jDjmCEBF0hbb5xcCVYa9bbZe33wzs+ckrMw==, tarball: file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz}
+    version: 0.75.0
 
   '@sindresorhus/is@4.6.0':
     resolution: {integrity: sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw==}
@@ -2874,7 +2874,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@shifted/clothing-commerce-sdk@file:vendor/shifted-clothing-commerce-sdk-0.69.0.tgz':
+  '@shifted/clothing-commerce-sdk@file:vendor/shifted-clothing-commerce-sdk-0.75.0.tgz':
     dependencies:
       zod: 4.4.3
 
