@@ -203,25 +203,22 @@ export async function loadSellableCatalog(
   client: TenantCommerceClient,
   currency: string,
 ): Promise<readonly SellableProduct[]> {
-  const productIds: string[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page += 1) {
-    const response = await client.listProducts({
-      status: "active",
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-    });
-    productIds.push(
-      ...response.items.filter((item) => item.status === "active").map((item) => item.id),
-    );
-    if (!response.pageInfo.hasMore || !response.pageInfo.nextCursor) break;
-    cursor = response.pageInfo.nextCursor;
-    if (page === 19) throw new Error("The product catalog exceeded the safe pagination limit.");
+  // SDK 0.79: whole products a page at a time, instead of one request for each product.
+  async function loadDetails(): Promise<readonly ProductDetailResponse[]> {
+    const items: ProductDetailResponse[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page += 1) {
+      const response = await client.listProductDetails({
+        status: "active",
+        ...(cursor ? { cursor } : {}),
+      });
+      items.push(...response.items.filter((item) => item.product.status === "active"));
+      if (!response.pageInfo.hasMore || !response.pageInfo.nextCursor) return items;
+      cursor = response.pageInfo.nextCursor;
+    }
+    throw new Error("The product catalog exceeded the safe pagination limit.");
   }
-  const [details, classification] = await Promise.all([
-    Promise.all(productIds.map((productId) => client.getProduct(productId))),
-    loadClassification(client),
-  ]);
+  const [details, classification] = await Promise.all([loadDetails(), loadClassification(client)]);
   const classify = (detail: ProductDetailResponse): Classification =>
     classifyProduct(detail, classification);
   return details.flatMap((detail) => {

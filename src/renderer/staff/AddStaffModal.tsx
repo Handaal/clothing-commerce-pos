@@ -6,7 +6,7 @@ import type {
 import { ApiHttpError } from "@shifted/clothing-commerce-sdk";
 import { useEffect, useRef, useState } from "react";
 
-import { toRosterCache } from "../auth/rosterCache";
+import { refreshRosterCache } from "../auth/rosterCache";
 import type { PosAuthBridge, PosRole } from "../../shared/pos-auth";
 import { isPosPinFormat } from "../../shared/pos-auth";
 import { classifyCommerceError } from "../commerce/errors";
@@ -157,10 +157,7 @@ export function AddStaffModal({
       });
       if (kind === "pos" && rosterBridge) {
         // Keep the pre-auth floor roster in step so the new person can sign in on this till right away.
-        void client
-          .listPosLogins()
-          .then((list) => rosterBridge.replaceRosterCache(toRosterCache(list.items)))
-          .catch(() => undefined);
+        void refreshRosterCache(client, rosterBridge).catch(() => undefined);
       }
       onCreated(name);
     } catch (err) {

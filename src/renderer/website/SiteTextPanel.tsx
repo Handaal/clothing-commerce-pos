@@ -1,8 +1,11 @@
 import {
   buildSiteTextDocument,
+  hiddenSiteTextBoxes,
   isArabicWebsiteOn,
   defaultSiteTextList,
   isSiteTextSharedKey,
+  SITE_TEXT_BOX_GROUP_ID,
+  SITE_TEXT_BOXES,
   SITE_TEXT_FIELDS,
   SITE_TEXT_GROUPS,
   siteTextIssueMessage,
@@ -10,6 +13,7 @@ import {
   siteTextToForm,
   validateSiteTextForm,
   type SiteText,
+  type SiteTextBoxId,
   type SiteTextFaqItem,
   type SiteTextForm,
   type SiteTextIssues,
@@ -22,6 +26,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -86,9 +91,7 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
 
   const all = forms;
   const current = all[editing];
-  const dirty =
-    JSON.stringify(buildSiteTextDocument(all.en, all.ar, all.arabicWebsite)) !==
-    JSON.stringify(buildSiteTextDocument(saved.en, saved.ar, saved.arabicWebsite));
+  const dirty = JSON.stringify(toDocument(all)) !== JSON.stringify(toDocument(saved));
   const updateCurrent = (update: (f: SiteTextForm) => SiteTextForm) =>
     setForms((f) => (f ? { ...f, [editing]: update(f[editing]) } : f));
   const clearIssue = (key: SiteTextTextKey | SiteTextListKey) =>
@@ -105,6 +108,18 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
     clearIssue(key);
   }
 
+  // SDK 0.77: a promise box is on or off for both website languages.
+  function setBoxShown(id: SiteTextBoxId, shown: boolean) {
+    setForms((f) =>
+      f
+        ? {
+            ...f,
+            hiddenBoxes: shown ? f.hiddenBoxes.filter((b) => b !== id) : [...f.hiddenBoxes, id],
+          }
+        : f,
+    );
+  }
+
   async function save() {
     const next = { en: validateSiteTextForm(all.en), ar: validateSiteTextForm(all.ar) };
     setIssues(next);
@@ -117,7 +132,7 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
     setSaving(true);
     try {
       const result = await client.updateStorefrontSiteText({
-        siteText: buildSiteTextDocument(all.en, all.ar, all.arabicWebsite),
+        siteText: toDocument(all),
         idempotencyKey: crypto.randomUUID(),
       });
       const nextForms = toForms(result.siteText);
@@ -134,6 +149,70 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
   const issueText = (key: SiteTextTextKey | SiteTextListKey) => {
     const issue = issues[editing][key];
     return issue ? siteTextIssueMessage(issue, language) : null;
+  };
+
+  const renderField = (key: SiteTextTextKey | SiteTextListKey) => {
+    const def = SITE_TEXT_FIELDS[key];
+    // Email, WhatsApp and the link are the same on both websites: English tab only.
+    if (editing === "ar" && isSiteTextSharedKey(key)) return null;
+    if (def.kind === "messages" || def.kind === "faq" || def.kind === "sections") {
+      const listKey = key as SiteTextListKey;
+      return (
+        <ListEditor
+          key={key}
+          fieldKey={listKey}
+          label={def.label[language]}
+          hint={def.hint?.[language]}
+          value={current[listKey]}
+          language={editing}
+          onChange={(value) => setList(listKey, value)}
+          error={issueText(listKey)}
+          disabled={saving}
+        />
+      );
+    }
+    const textKey = key as SiteTextTextKey;
+    const multiline = def.kind === "multiline";
+    const value = current.texts[textKey];
+    const error = issueText(textKey);
+    return (
+      <label className={`field${multiline ? " settings-grid__wide" : ""}`} key={key}>
+        {def.label[language]}
+        {multiline ? (
+          <textarea
+            rows={3}
+            value={value}
+            placeholder={placeholder(textKey)}
+            disabled={saving}
+            data-testid={
+              editing === "ar" ? `website-site-text-ar-${key}` : `website-site-text-${key}`
+            }
+            onChange={(event) => setText(textKey, event.target.value)}
+          />
+        ) : (
+          <input
+            value={value}
+            type={def.kind === "email" ? "email" : "text"}
+            inputMode={def.kind === "phone" ? "numeric" : undefined}
+            placeholder={placeholder(textKey)}
+            disabled={saving}
+            data-testid={
+              editing === "ar" ? `website-site-text-ar-${key}` : `website-site-text-${key}`
+            }
+            onChange={(event) => setText(textKey, event.target.value)}
+          />
+        )}
+        <small className="muted">
+          {def.hint ? `${def.hint[language]} · ` : ""}
+          {value.trim().length}/{def.max}
+        </small>
+        {error ? (
+          <span className="website-field-error" role="alert">
+            {error}
+          </span>
+        ) : null}
+      </label>
+    );
   };
 
   return (
@@ -210,99 +289,57 @@ export function SiteTextPanel({ client }: { client: SiteTextClient }) {
           key={group.id}
           data-testid={`website-site-text-${group.id}`}
         >
-          <PanelHead title={group.label[language]} />
+          <PanelHead
+            title={group.label[language]}
+            intro={
+              group.id === SITE_TEXT_BOX_GROUP_ID ? t("website.siteText.boxesIntro") : undefined
+            }
+          />
           <div className="settings-grid">
-            {group.fields.map((key) => {
-              const def = SITE_TEXT_FIELDS[key];
-              // Email, WhatsApp and the link are the same on both websites: English tab only.
-              if (editing === "ar" && isSiteTextSharedKey(key)) return null;
-              if (def.kind === "messages" || def.kind === "faq" || def.kind === "sections") {
-                const listKey = key as SiteTextListKey;
-                return (
-                  <ListEditor
-                    key={key}
-                    fieldKey={listKey}
-                    label={def.label[language]}
-                    hint={def.hint?.[language]}
-                    value={current[listKey]}
-                    language={editing}
-                    onChange={(value) => setList(listKey, value)}
-                    error={issueText(listKey)}
-                    disabled={saving}
-                  />
-                );
-              }
-              const textKey = key as SiteTextTextKey;
-              const multiline = def.kind === "multiline";
-              const value = current.texts[textKey];
-              const error = issueText(textKey);
-              return (
-                <label className={`field${multiline ? " settings-grid__wide" : ""}`} key={key}>
-                  {def.label[language]}
-                  {multiline ? (
-                    <textarea
-                      rows={3}
-                      value={value}
-                      placeholder={placeholder(textKey)}
-                      disabled={saving}
-                      data-testid={
-                        editing === "ar"
-                          ? `website-site-text-ar-${key}`
-                          : `website-site-text-${key}`
-                      }
-                      onChange={(event) => setText(textKey, event.target.value)}
-                    />
-                  ) : (
-                    <input
-                      value={value}
-                      type={def.kind === "email" ? "email" : "text"}
-                      inputMode={def.kind === "phone" ? "numeric" : undefined}
-                      placeholder={placeholder(textKey)}
-                      disabled={saving}
-                      data-testid={
-                        editing === "ar"
-                          ? `website-site-text-ar-${key}`
-                          : `website-site-text-${key}`
-                      }
-                      onChange={(event) => setText(textKey, event.target.value)}
-                    />
-                  )}
-                  <small className="muted">
-                    {def.hint ? `${def.hint[language]} · ` : ""}
-                    {value.trim().length}/{def.max}
-                  </small>
-                  {error ? (
-                    <span className="website-field-error" role="alert">
-                      {error}
-                    </span>
-                  ) : null}
-                </label>
-              );
-            })}
+            {group.id === SITE_TEXT_BOX_GROUP_ID
+              ? SITE_TEXT_BOXES.map((box) => {
+                  const shown = !all.hiddenBoxes.includes(box.id);
+                  return (
+                    <div
+                      className="website-site-item settings-grid__wide"
+                      key={box.id}
+                      data-testid={`website-site-text-box-${box.id}`}
+                    >
+                      <label className="site-text-switch-row">
+                        <span className="site-text-switch-row__text">
+                          <strong>{box.label[language]}</strong>
+                          <small>
+                            {t(shown ? "website.siteText.boxShown" : "website.siteText.boxHidden")}
+                          </small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          className="pill-switch"
+                          checked={shown}
+                          aria-checked={shown}
+                          disabled={saving}
+                          data-testid={`website-site-text-box-${box.id}-shown`}
+                          onChange={(event) => setBoxShown(box.id, event.target.checked)}
+                        />
+                      </label>
+                      <div className="site-text-box-fields">{box.fields.map(renderField)}</div>
+                    </div>
+                  );
+                })
+              : group.fields.map(renderField)}
           </div>
         </section>
       ))}
 
-      <div className="website-savebar">
-        {dirty ? <span className="pill pill--warn">{t("website.unsaved")}</span> : null}
-        <button
-          type="button"
-          className="button button--quiet"
-          disabled={!dirty || saving}
-          onClick={() => setConfirmDiscard(true)}
-        >
-          {t("website.discard")}
-        </button>
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={saving || !dirty}
-          data-testid="website-site-text-save"
-          onClick={() => void save()}
-        >
-          {saving ? t("website.saving") : t("website.siteText.save")}
-        </button>
-      </div>
+      <SaveBar
+        dirty={dirty}
+        busy={saving}
+        saveLabel={t("website.siteText.save")}
+        testId="website-site-text-save"
+        onSave={() => void save()}
+        onDiscard={() => setConfirmDiscard(true)}
+      />
 
       {confirmDiscard ? (
         <ConfirmDialog
@@ -325,12 +362,16 @@ interface Forms {
   en: SiteTextForm;
   ar: SiteTextForm;
   arabicWebsite: boolean;
+  hiddenBoxes: SiteTextBoxId[];
 }
 const toForms = (document: SiteText): Forms => ({
   en: siteTextToForm(document),
   ar: siteTextToForm(document, "ar"),
   arabicWebsite: isArabicWebsiteOn(document),
+  hiddenBoxes: hiddenSiteTextBoxes(document),
 });
+const toDocument = (forms: Forms): SiteText =>
+  buildSiteTextDocument(forms.en, forms.ar, forms.arabicWebsite, forms.hiddenBoxes);
 
 type ListValue = SiteTextForm[SiteTextListKey];
 

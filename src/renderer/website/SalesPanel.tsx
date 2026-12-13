@@ -9,6 +9,7 @@ import { formatDateTime } from "../format";
 import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
 import { DateTimeField } from "../shell/DateTimeField";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -591,18 +592,20 @@ function SaleEditor({
           <button className="button button--quiet" onClick={onCancel} disabled={saving}>
             {t("common.cancel")}
           </button>
-          <button
-            className="button button--complete"
-            disabled={saving}
-            data-testid="website-sale-submit"
-            onClick={() => void submit()}
-          >
-            {saving
-              ? t("website.saving")
-              : sale
-                ? t("website.saveChanges")
-                : t("website.sales.createCta")}
-          </button>
+          <WhenChanged value={sale ? form : undefined}>
+            <button
+              className="button button--complete"
+              disabled={saving}
+              data-testid="website-sale-submit"
+              onClick={() => void submit()}
+            >
+              {saving
+                ? t("website.saving")
+                : sale
+                  ? t("website.saveChanges")
+                  : t("website.sales.createCta")}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

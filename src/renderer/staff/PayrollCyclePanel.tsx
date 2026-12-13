@@ -8,10 +8,12 @@ import { useCallback, useEffect, useState } from "react";
 import { classifyCommerceError } from "../commerce/errors";
 import { formatMoney } from "../money";
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 
 export function PayrollCyclePanel({ client }: { client: TenantCommerceClient }) {
   const { t, locale } = useI18n();
   const [settings, setSettings] = useState<PayrollCycleSettings | null>(null);
+  const [saved, setSaved] = useState<PayrollCycleSettings | null>(null);
   const [due, setDue] = useState<PayrollDue | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,6 +25,7 @@ export function PayrollCyclePanel({ client }: { client: TenantCommerceClient }) 
         client.getPayrollDue(),
       ]);
       setSettings(nextSettings);
+      setSaved(nextSettings);
       setDue(nextDue);
       setError(null);
     } catch (cause) {
@@ -93,15 +96,17 @@ export function PayrollCyclePanel({ client }: { client: TenantCommerceClient }) 
               }
             />
           </label>
-          <button
-            className="button button--quiet"
-            disabled={busy || settings.anchorDay < 1 || settings.anchorDay > 28}
-            onClick={() => void save()}
-          >
-            {t("staff.cycle.save")}
-          </button>
         </div>
       ) : null}
+      <SaveBar
+        inline
+        dirty={JSON.stringify(settings) !== JSON.stringify(saved)}
+        busy={busy}
+        disabled={!settings || settings.anchorDay < 1 || settings.anchorDay > 28}
+        saveLabel={t("staff.cycle.save")}
+        onSave={() => void save()}
+        onDiscard={() => setSettings(saved)}
+      />
       {due ? (
         <div className="payroll-cycle__due">
           <span>{t("staff.cycle.period", { from: due.periodStart, to: due.periodEnd })}</span>

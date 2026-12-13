@@ -42,10 +42,22 @@ export function HeldCartsPanel({
         {carts.map((cart) => (
           <div className="held-cart-row" key={cart.id}>
             <div>
-              <strong>{formatDateTime(cart.heldAt, locale)}</strong>
+              <strong>{cart.name ?? formatDateTime(cart.heldAt, locale)}</strong>
               <span>
-                {t("cashier.lines", { count: cart.lines.length })} ·{" "}
-                {formatMoney(cartTotal(cart.lines), currency, locale)}
+                {cart.name ? `${formatDateTime(cart.heldAt, locale)} · ` : ""}
+                {cart.lines.length === 1
+                  ? t("cashier.lineOne")
+                  : t("cashier.lines", { count: cart.lines.length })}{" "}
+                · {formatMoney(cartTotal(cart.lines), currency, locale)}
+              </span>
+              <span className="held-cart-row__items">
+                {cart.lines
+                  .slice(0, 2)
+                  .map((line) => line.label)
+                  .join(", ")}
+                {cart.lines.length > 2
+                  ? ` ${t("cashier.moreItems", { count: cart.lines.length - 2 })}`
+                  : ""}
               </span>
             </div>
             <button className="button" disabled={!canResume} onClick={() => onResume(cart)}>

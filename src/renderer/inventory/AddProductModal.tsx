@@ -83,6 +83,7 @@ export function AddProductModal({
   const [styleCode, setStyleCode] = useState("");
   const [price, setPrice] = useState("");
   const [cost, setCost] = useState("");
+  const [colour, setColour] = useState("");
   const [locationId, setLocationId] = useState(defaultLocationId ?? "");
   const [publish, setPublish] = useState(false);
 
@@ -296,14 +297,26 @@ export function AddProductModal({
     }
     if (totalUnits > 0 && locationId === "") return setError(t("inventory.add.err.location"));
 
+    const colourName = colour.trim();
+    const colourSku = colourName ? `-${token(colourName) || "COLOUR"}` : "";
+    const optionsFor = (size: string | null) => [
+      ...(size ? [{ name: "Size", value: size }] : []),
+      ...(colourName ? [{ name: "Colour", value: colourName }] : []),
+    ];
     // Each selected size (or a single "Standard") becomes one variant with its opening stock.
     const variants = hasVariants
       ? chosenSizes.map((size) => ({
           label: size,
-          sku: `${skuBase}-${token(size)}`,
+          sku: `${skuBase}${colourSku}-${token(size)}`,
           quantity: Math.max(0, parseInt(qty[size] ?? "0", 10) || 0),
         }))
-      : [{ label: null, sku: skuBase, quantity: Math.max(0, parseInt(standardQty, 10) || 0) }];
+      : [
+          {
+            label: null,
+            sku: `${skuBase}${colourSku}`,
+            quantity: Math.max(0, parseInt(standardQty, 10) || 0),
+          },
+        ];
 
     setBusy(true);
     try {
@@ -335,8 +348,11 @@ export function AddProductModal({
           idempotencyKey: crypto.randomUUID(),
           productId,
           sku: variant.sku,
-          ...(variant.label
-            ? { displayName: variant.label, options: [{ name: "Size", value: variant.label }] }
+          ...(optionsFor(variant.label).length > 0
+            ? {
+                displayName: [variant.label, colourName].filter(Boolean).join(" / "),
+                options: optionsFor(variant.label),
+              }
             : {}),
         });
         await client.setVariantPrice({
@@ -574,6 +590,16 @@ export function AddProductModal({
               onChange={setLocationId}
               disabled={locations.length === 0}
               options={locations.map((loc) => ({ value: loc.id, label: loc.displayName }))}
+            />
+          </label>
+
+          <label className="field">
+            {t("inventory.add.colour")}
+            <input
+              value={colour}
+              maxLength={60}
+              placeholder={t("inventory.add.colourExample")}
+              onChange={(e) => setColour(e.target.value)}
             />
           </label>
 

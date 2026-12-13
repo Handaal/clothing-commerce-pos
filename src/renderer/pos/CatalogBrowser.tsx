@@ -49,24 +49,34 @@ export function CatalogBrowser({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // After Enter that text is finished with: the next scan (or key) starts a new search instead of being
+  // added to the end of it, so one unknown barcode can never spoil the next good one.
+  const finishedRef = useRef(false);
+  const [notFound, setNotFound] = useState<string | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
+  const words = normalizedQuery.split(/\s+/u).filter(Boolean);
   // Search matches product name, brand, style code, and any variant name, SKU or barcode.
   const filteredProducts =
     normalizedQuery === ""
       ? products
-      : products.filter(
-          (product) =>
-            product.productName.toLowerCase().includes(normalizedQuery) ||
-            (product.brandName?.toLowerCase().includes(normalizedQuery) ?? false) ||
-            (product.styleCode?.toLowerCase().includes(normalizedQuery) ?? false) ||
-            product.variants.some(
-              (variant) =>
-                variant.sku.toLowerCase().includes(normalizedQuery) ||
-                (variant.barcode?.toLowerCase().includes(normalizedQuery) ?? false) ||
-                (variant.variantName?.toLowerCase().includes(normalizedQuery) ?? false),
-            ),
-        );
+      : products.filter((product) => {
+          const text = [
+            product.productName,
+            product.brandName,
+            product.styleCode,
+            ...product.variants.flatMap((variant) => [
+              variant.sku,
+              variant.barcode,
+              variant.variantName,
+            ]),
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          // Every word must be there, in any order: "navy shirt" finds "Oxford shirt — Navy".
+          return words.every((word) => text.includes(word));
+        });
   // Categories come from the whole catalog (not the search result) so the bar does not jump while typing.
   const groups = groupByCategory(products, t("pos.uncategorized"));
   const activeGroup = groups.find((group) => group.category === category) ?? null;
@@ -90,9 +100,13 @@ export function CatalogBrowser({
     if (exact) {
       onScanMatch(exact);
       setQuery("");
+      setNotFound(null);
       return;
     }
+    finishedRef.current = true;
+    inputRef.current?.select();
     if (filteredProducts.length === 1) onSelectProduct(filteredProducts[0].productId);
+    setNotFound(filteredProducts.length === 0 ? query.trim() : null);
   }
 
   // Route stray printable keystrokes (a scanner, or the cashier just typing) into the search box when
@@ -120,7 +134,10 @@ export function CatalogBrowser({
       const input = inputRef.current;
       if (!input) return;
       event.preventDefault();
-      setQuery((current) => current + event.key);
+      const startAgain = finishedRef.current;
+      finishedRef.current = false;
+      setNotFound(null);
+      setQuery((current) => (startAgain ? event.key : current + event.key));
       input.focus();
     };
     window.addEventListener("keydown", onKeyDown);
@@ -138,7 +155,11 @@ export function CatalogBrowser({
           value={query}
           disabled={disabled}
           autoFocus
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            finishedRef.current = false;
+            setNotFound(null);
+            setQuery(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -204,7 +225,11 @@ export function CatalogBrowser({
               ))}
             </div>
           ) : null}
-          {normalizedQuery !== "" && filteredProducts.length === 0 ? (
+          {notFound !== null && filteredProducts.length === 0 ? (
+            <p className="notice notice--warning" role="alert">
+              {t("pos.scanNotFound", { query: notFound })}
+            </p>
+          ) : normalizedQuery !== "" && filteredProducts.length === 0 ? (
             <p className="inline-state">{t("pos.noMatch", { query })}</p>
           ) : null}
           <div className="product-grid">

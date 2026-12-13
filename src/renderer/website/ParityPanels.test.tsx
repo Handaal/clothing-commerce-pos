@@ -363,8 +363,9 @@ describe("DeliveryPanel", () => {
     };
     wrap(<DeliveryPanel client={client as unknown as DeliveryClient} canManage={false} />);
     expect(
-      ((await screen.findByTestId("website-delivery-save")) as HTMLButtonElement).disabled,
+      ((await screen.findByTestId("website-delivery-threshold")) as HTMLInputElement).disabled,
     ).toBe(true);
+    expect(screen.queryByTestId("website-delivery-save")).toBeNull();
   });
 });
 

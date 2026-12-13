@@ -133,11 +133,13 @@ export function MyAccountPanel({
               {t(message.key)}
             </p>
           ) : null}
-          <div className="button-row">
-            <button type="submit" className="button" disabled={busy}>
-              {t("myAccount.save")}
-            </button>
-          </div>
+          {current || next || again ? (
+            <div className="button-row">
+              <button type="submit" className="button" disabled={busy}>
+                {t("myAccount.save")}
+              </button>
+            </div>
+          ) : null}
         </form>
         <p className="muted">{t("myAccount.noPassword")}</p>
       </section>

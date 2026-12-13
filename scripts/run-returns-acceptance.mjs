@@ -21,9 +21,10 @@ if (
   throw new Error("API acceptance runner changed; review adapter before running");
 runner = runner
   .replace(rootLine, `const root = ${JSON.stringify(apiRoot)};`)
+  // The copy runs from a temporary folder, so every helper it imports needs its full address.
   .replace(
-    '"./returns-test-resources.mjs"',
-    JSON.stringify(pathToFileURL(join(apiRoot, "scripts/returns-test-resources.mjs")).href),
+    /from "\.\/([\w-]+\.mjs)"/g,
+    (_, helper) => `from ${JSON.stringify(pathToFileURL(join(apiRoot, "scripts", helper)).href)}`,
   );
 const insertion = `
     // Disposable fixture only: allow the test operator to verify stock via the public SDK.

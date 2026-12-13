@@ -3,6 +3,8 @@ import type { CartLine } from "./cart";
 export interface HeldCart {
   readonly id: string;
   readonly heldAt: string;
+  /** What the cashier called it, so it can be found again. */
+  readonly name?: string;
   readonly lines: readonly CartLine[];
 }
 
@@ -41,12 +43,13 @@ function save(registerId: string, carts: readonly HeldCart[]): void {
   localStorage.setItem(key(registerId), JSON.stringify(carts));
 }
 
-export function holdCart(registerId: string, lines: readonly CartLine[]): HeldCart {
+export function holdCart(registerId: string, lines: readonly CartLine[], name = ""): HeldCart {
   if (lines.length === 0) throw new Error("The cart is empty.");
   const held: HeldCart = {
     id: crypto.randomUUID(),
     heldAt: new Date().toISOString(),
     lines: [...lines],
+    ...(name.trim() ? { name: name.trim().slice(0, 80) } : {}),
   };
   save(registerId, [held, ...listHeldCarts(registerId)]);
   return held;

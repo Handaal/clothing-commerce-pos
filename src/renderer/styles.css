@@ -1804,6 +1804,26 @@ h3 {
 .staff-table tbody tr:hover {
   background: var(--hover-bg);
 }
+.staff-table__row--link {
+  cursor: pointer;
+}
+.staff-table__link {
+  text-align: start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.staff-table__row--link:hover .staff-table__link {
+  text-decoration: underline;
+}
+.orders-detail__back {
+  justify-self: start;
+  align-self: flex-start;
+}
 .staff-table tbody tr > :first-child {
   border-start-start-radius: var(--radius-sm);
   border-end-start-radius: var(--radius-sm);
@@ -3847,7 +3867,8 @@ h3 {
   display: block;
   margin: 0.6rem 0;
 }
-.returns-panel input:not([type="checkbox"]),
+/* Search boxes keep their own look (.search-input): this padding would put the text over the icon. */
+.returns-panel input:not([type="checkbox"], .search-input),
 .returns-panel select {
   display: block;
   width: 100%;
@@ -4289,7 +4310,7 @@ h3 {
 }
 .suppliers-field-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
 }
 .suppliers-lines {
@@ -5703,6 +5724,12 @@ h3,
   font-size: 0.82rem;
   line-height: 1.4;
 }
+/* Promise box: its switch, then its texts side by side where there is room. */
+.site-text-box-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+}
 /* Pill switch drawn on a real checkbox (keeps keyboard, form and test behaviour). */
 .pill-switch {
   appearance: none;
@@ -6001,16 +6028,6 @@ h3,
   padding: 0.15rem 0.5rem;
   border-radius: 4px;
 }
-.website-savebar {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.75rem 0;
-  background: linear-gradient(transparent, var(--bg, #fff) 35%);
-}
 
 /* Website Management — promotion editor / detail */
 .website-promo-editor {
@@ -6088,7 +6105,7 @@ h3,
 }
 .website-order-grid h4,
 .website-order-items {
-  margin: 0 0 0.6rem;
+  margin: 1rem 0 0.6rem;
   color: var(--text-faint);
   font-size: 0.72rem;
   font-weight: 700;
@@ -6386,12 +6403,6 @@ h3,
 .website-zone-row .link {
   font-size: 0.85rem;
 }
-/* Save bars keep their buttons at natural width (.button--complete is full-width by default for the
-   cart's pay button), so secondary actions like "Add area" don't get squeezed onto two lines. */
-.website-savebar .button {
-  width: auto;
-  white-space: nowrap;
-}
 
 /* ---- Reports: business overview ---- */
 .insights {
@@ -6681,15 +6692,6 @@ h3,
 /* Field-on-its-own inside a card (delivery threshold) stays a sensible width. */
 .website-desk .staff-card > .field {
   max-width: 24rem;
-}
-
-/* A save bar inside a card is a plain footer row, not the floating page bar. */
-.website-desk .staff-card > .website-savebar {
-  position: static;
-  margin-top: 0.75rem;
-  padding: 1rem 0 0;
-  border-top: 1px solid var(--border-soft);
-  background: none;
 }
 
 /* Product photos: the chosen product card reads as selected. */
@@ -7116,8 +7118,29 @@ input.search-input.catalog-search__input {
   margin: 0;
 }
 .returns-flow .returns-search input {
+  width: 100%;
   max-width: none;
   font-size: 1rem;
+}
+/* Which payment gets how much of the refund back. */
+.returns-parts {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 24rem;
+  margin: 0.4rem 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+.returns-parts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.returns-parts span::first-letter {
+  text-transform: uppercase;
 }
 .returns-orders {
   display: flex;
@@ -8623,4 +8646,318 @@ body:has(.shell-sidebar--resizing) {
 }
 .register-bar__identity {
   flex: 0 1 auto;
+}
+
+/* ---------- Save bar (shell/SaveBar.tsx): only on screen while there are unsaved changes ---------- */
+.save-bar--page {
+  position: sticky;
+  z-index: 30;
+  inset-block-end: 0;
+  padding-block: 0.75rem 1rem;
+  background: linear-gradient(to top, var(--bg) 70%, transparent);
+}
+/* The desk is its own overflow box, which would hold the bar at the end of the page: let it stick to
+   the area that really scrolls (.shell-content). */
+.staff-shell:has(.save-bar--page) {
+  overflow: visible;
+}
+.save-bar__box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.save-bar--page .save-bar__box {
+  box-shadow: var(--shadow-md);
+}
+.save-bar--inline {
+  grid-column: 1 / -1;
+}
+.staff-card > .save-bar--inline {
+  margin-block: 0.75rem;
+}
+.save-bar--inline .save-bar__box {
+  padding: 0.5rem 0.75rem;
+}
+.save-bar__text {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.7rem;
+}
+.save-bar__text strong,
+.save-bar__text small {
+  display: block;
+}
+.save-bar__text strong {
+  font-size: 0.92rem;
+}
+.save-bar__text small {
+  color: var(--text-faint);
+  font-size: 0.78rem;
+}
+.save-bar__dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.save-bar__actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.save-bar__actions .button {
+  width: auto;
+  white-space: nowrap;
+}
+/* Messages sit above the bar, so an error never covers Save and Discard. */
+body:has(.save-bar--page) .toast-viewport {
+  inset-block-end: 6.5rem;
+}
+.website-zone-add {
+  margin-top: 0.75rem;
+}
+
+/* ── Till round, December 2026 ───────────────────────────────────────────────── */
+/* The change to hand back is the one number the cashier needs after a cash sale. */
+.receipt-change {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1.2rem;
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.receipt-change span {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.receipt-change strong {
+  font-size: 2.6rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.approver-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.approval-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.promotion-panel__open {
+  align-self: flex-start;
+}
+.promotion-panel [hidden] {
+  display: none;
+}
+.held-cart-row__items {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+.past-sales {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  width: min(40rem, 94vw);
+  max-height: 88vh;
+}
+.past-sales__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  min-height: 8rem;
+  overflow-y: auto;
+  list-style: none;
+}
+@keyframes cart-item-new {
+  from {
+    background: var(--success-bg);
+  }
+}
+.cart-item--new {
+  animation: cart-item-new 900ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cart-item--new {
+    animation: none;
+  }
+}
+/* Short screens (a laptop at 125–150% scaling): one tight row per item, so several stay in view. */
+@media (max-height: 860px) and (min-width: 881px) {
+  .pos-shell .checkout-panel {
+    padding-block: 0.75rem;
+  }
+  .pos-shell .cart-lines {
+    gap: 0.3rem;
+  }
+  .pos-shell .cart-item {
+    gap: 0.2rem;
+    padding: 0.35rem 0.6rem;
+  }
+  .pos-shell .cart-item .qty-stepper button,
+  .pos-shell .cart-item .qty-stepper input {
+    height: 1.75rem;
+  }
+  .pos-shell .promotion-panel {
+    gap: 0.35rem;
+    padding-top: 0.45rem;
+  }
+  .pos-shell .total-row {
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+  }
+  .pos-shell .checkout-panel > .button--complete {
+    margin-top: 0.6rem;
+    padding-block: 0.8rem;
+  }
+}
+
+/* Finding a product for a delivery or supplier purchase. */
+.variant-search__results,
+.delivery-lines {
+  display: flex;
+  flex-direction: column;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.variant-search__results {
+  max-height: 15rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.variant-search__results button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 0.5rem 0.7rem;
+  background: none;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.variant-search__results button:hover,
+.variant-search__results button:focus-visible {
+  background: var(--accent-soft);
+}
+.variant-search__results span,
+.delivery-lines span,
+.suppliers-line__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.delivery-lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem auto;
+  align-items: center;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding: 0.5rem 0;
+}
+.staff-modal--wide {
+  width: min(46rem, 94vw);
+  max-width: none;
+}
+/* The buttons sit under the supplier's name, never on top of it. */
+.suppliers-list__item {
+  flex-wrap: wrap;
+}
+.suppliers-list__item .suppliers-list__select {
+  flex-basis: 12rem;
+}
+.suppliers-list__item .suppliers-list__select strong {
+  overflow-wrap: anywhere;
+}
+.suppliers-list__item .suppliers-list__actions {
+  flex-shrink: 1;
+}
+.barcode-label__options {
+  font-size: 0.85rem;
+}
+
+/* Reports: the second row of tabs belongs to the group chosen above it. */
+.report-tabs--sub {
+  margin-top: -0.4rem;
+}
+.report-tabs--sub .report-tab {
+  font-size: 0.85rem;
+}
+.expense-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+.expense-form .field {
+  flex: 1 1 10rem;
+}
+.expense-form__note {
+  flex-basis: 16rem;
+}
+.website-order-sums {
+  max-width: 22rem;
+  margin-inline-start: auto;
+}
+.packing-slip-modal {
+  width: min(44rem, 94vw);
+}
+.barcode-print-sheet.packing-slip {
+  display: block;
+  padding: 1.5rem;
+  background: #fff;
+  color: #111;
+}
+.packing-slip header {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 2px solid #111;
+  padding-bottom: 0.5rem;
+  font-size: 1.2rem;
+}
+.packing-slip h4 {
+  margin: 0.9rem 0 0.2rem;
+}
+.packing-slip p {
+  margin: 0.3rem 0;
+  color: inherit;
+}
+.packing-slip table {
+  width: 100%;
+  margin-top: 0.8rem;
+  border-collapse: collapse;
+}
+.packing-slip th,
+.packing-slip td {
+  border-bottom: 1px solid #bbb;
+  padding: 0.4rem 0.3rem;
+  text-align: start;
+}
+.packing-slip__money {
+  margin-top: 0.9rem;
+  font-size: 1.1rem;
 }

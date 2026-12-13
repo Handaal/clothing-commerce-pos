@@ -5,6 +5,7 @@ import type {
 } from "@shifted/clothing-commerce-sdk";
 import {
   orderConfirmationMessage,
+  orderDeliveredMessage,
   orderShippedMessage,
   whatsAppLink,
 } from "@shifted/clothing-commerce-sdk";
@@ -22,6 +23,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { describeWebsiteError } from "./errors";
 import { PanelHead } from "./PanelHead";
 import { announceOnlineOrdersChanged } from "./online-orders-events";
+import { PackingSlip, ShipmentPanel } from "./ShipmentPanel";
 
 export type OnlineOrdersClient = Pick<
   TenantCommerceClient,
@@ -31,6 +33,8 @@ export type OnlineOrdersClient = Pick<
   | "fulfillOrder"
   | "cancelOrder"
   | "collectOrderPayment"
+  | "refuseDelivery"
+  | "setOrderShipment"
 >;
 
 export type OnlineOrderView =
@@ -400,6 +404,7 @@ export function OnlineOrdersPanel({
                       <td>
                         <StatusPill
                           status={order.status}
+                          refused={order.deliveryRefused ?? false}
                           toConfirm={awaitingConfirmation(order, fulfillmentOf(order.id))}
                           fulfillment={fulfillmentOf(order.id)}
                           payment={paymentOf(order.id)}
@@ -455,6 +460,7 @@ export function OnlineOrdersPanel({
 
 function StatusPill({
   status,
+  refused = false,
   toConfirm = false,
   fulfillment,
   payment = null,
@@ -462,6 +468,8 @@ function StatusPill({
   pending = false,
 }: {
   status: OrderSummary["status"];
+  /** Cancelled because the customer did not take the parcel. */
+  refused?: boolean;
   toConfirm?: boolean;
   fulfillment: FulfillmentStatus | null;
   payment?: PaymentStatus | null;
@@ -470,7 +478,11 @@ function StatusPill({
 }) {
   const { t } = useI18n();
   if (status === "cancelled") {
-    return <span className="pill pill--bad">{t("website.orders.state.cancelled")}</span>;
+    return (
+      <span className="pill pill--bad">
+        {t(refused ? "website.orders.state.refused" : "website.orders.state.cancelled")}
+      </span>
+    );
   }
   if (toConfirm) {
     return <span className="pill pill--warn">{t("website.orders.state.toConfirm")}</span>;
@@ -533,10 +545,12 @@ function OnlineOrderDialog({
   );
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [reason, setReason] = useState("");
+  const [restock, setRestock] = useState(true);
+  const [printing, setPrinting] = useState(false);
   const [busy, setBusy] = useState(false);
   // One key per confirmed intent: a retry after a network failure replays instead of shipping twice.
   const intentKey = useRef<string | null>(null);
-  const ref = useModalA11y<HTMLDivElement>(busy || confirm ? () => undefined : onClose);
+  const ref = useModalA11y<HTMLDivElement>(busy || confirm || printing ? () => undefined : onClose);
 
   const load = useCallback(async () => {
     setError(null);
@@ -602,6 +616,15 @@ function OnlineOrderDialog({
     awaitingPayment(codPayment.status),
   );
   const canCollectNow = awaitingCollection && canCollect;
+  // Anything handed to the courier and not paid yet can still come back.
+  const canRefuseNow = Boolean(
+    placed &&
+    canCollect &&
+    detail &&
+    detail.fulfillmentProgress.status !== "unfulfilled" &&
+    codPayment &&
+    awaitingPayment(codPayment.status),
+  );
 
   const openConfirm = (kind: Action) => {
     intentKey.current = crypto.randomUUID();
@@ -620,11 +643,17 @@ function OnlineOrderDialog({
             ? await client.fulfillOrder({ orderId, idempotencyKey, lines: shipLines.lines })
             : kind === "collect"
               ? await client.collectOrderPayment({ orderId, idempotencyKey })
-              : await client.cancelOrder({
-                  orderId,
-                  idempotencyKey,
-                  ...(reason.trim() ? { reason: reason.trim() } : {}),
-                });
+              : kind === "refuse"
+                ? await client.refuseDelivery({
+                    orderId,
+                    restock,
+                    ...(reason.trim() ? { reason: reason.trim() } : {}),
+                  })
+                : await client.cancelOrder({
+                    orderId,
+                    idempotencyKey,
+                    ...(reason.trim() ? { reason: reason.trim() } : {}),
+                  });
       intentKey.current = null;
       setDetail(next);
       setShip(shipDefaults(next));
@@ -648,7 +677,14 @@ function OnlineOrderDialog({
                     locale,
                   ),
                 })
-              : t("website.orders.cancelledToast", { number: next.header.orderNumber }),
+              : kind === "refuse"
+                ? t(
+                    restock
+                      ? "website.orders.refusedToastRestocked"
+                      : "website.orders.refusedToast",
+                    { number: next.header.orderNumber },
+                  )
+                : t("website.orders.cancelledToast", { number: next.header.orderNumber }),
       );
     } catch (err) {
       toast.error(describeWebsiteError(err, t));
@@ -668,7 +704,7 @@ function OnlineOrderDialog({
       <div
         className="staff-modal__scrim"
         role="presentation"
-        onClick={busy || confirm ? undefined : onClose}
+        onClick={busy || confirm || printing ? undefined : onClose}
       >
         <div
           className="staff-modal settings-modal website-promo-editor website-order-dialog"
@@ -703,6 +739,7 @@ function OnlineOrderDialog({
               <div className="website-promo-headline website-order-headline">
                 <StatusPill
                   status={detail.header.status}
+                  refused={detail.header.deliveryRefused ?? false}
                   toConfirm={toConfirm}
                   fulfillment={detail.fulfillmentProgress.status}
                   payment={payment?.status ?? null}
@@ -839,6 +876,20 @@ function OnlineOrderDialog({
                 </section>
               </div>
 
+              {detail.fulfillmentProgress.status !== "unfulfilled" ||
+              (placed && !toConfirm && canFulfill) ? (
+                <ShipmentPanel
+                  key={`${detail.commerce?.shipment?.courierName ?? ""}|${detail.commerce?.shipment?.trackingNumber ?? ""}`}
+                  client={client}
+                  detail={detail}
+                  canEdit={canFulfill && Boolean(placed)}
+                  onSaved={(next) => {
+                    setDetail(next);
+                    onChanged(next);
+                  }}
+                />
+              ) : null}
+
               <h4 className="website-order-items">{t("website.orders.items")}</h4>
               <div className="staff-table-wrap">
                 <table className="staff-table">
@@ -905,6 +956,22 @@ function OnlineOrderDialog({
                   </tbody>
                 </table>
               </div>
+              {(detail.commerce?.discountTotalMinor ?? 0) > 0 ? (
+                <dl className="order-kv website-order-sums" data-testid="website-order-sums">
+                  <Row label={t("website.orders.beforeOffers")}>
+                    {money(detail.commerce!.grossSubtotalMinor!)}
+                  </Row>
+                  <Row label={t("website.orders.offerSaving")}>
+                    −{money(detail.commerce!.discountTotalMinor!)}
+                  </Row>
+                  {(detail.commerce?.deliveryFeeMinor ?? 0) > 0 ? (
+                    <Row label={t("website.orders.deliveryLabel")}>
+                      {money(detail.commerce!.deliveryFeeMinor!)}
+                    </Row>
+                  ) : null}
+                  <Row label={t("website.orders.total")}>{money(detail.header.totalMinor)}</Row>
+                </dl>
+              ) : null}
               {canShipNow && shipLines.invalid ? (
                 <p className="website-field-error" role="alert">
                   {t("website.orders.qtyInvalid")}
@@ -932,6 +999,26 @@ function OnlineOrderDialog({
                 onClick={() => openConfirm("cancel")}
               >
                 {t("website.orders.cancelOrder")}
+              </button>
+            ) : null}
+            {canRefuseNow ? (
+              <button
+                className="button button--danger"
+                data-testid="website-order-refuse"
+                disabled={busy}
+                onClick={() => openConfirm("refuse")}
+              >
+                {t("website.orders.refuse")}
+              </button>
+            ) : null}
+            {detail && placed ? (
+              <button
+                className="button button--quiet"
+                data-testid="website-order-slip"
+                disabled={busy}
+                onClick={() => setPrinting(true)}
+              >
+                {t("website.orders.packingSlip")}
               </button>
             ) : null}
             <button className="button button--quiet" onClick={onClose} disabled={busy}>
@@ -1006,6 +1093,47 @@ function OnlineOrderDialog({
         />
       ) : null}
 
+      {printing && detail ? (
+        <PackingSlip
+          detail={detail}
+          storeName={storeName || t("website.orders.ourStore")}
+          onClose={() => setPrinting(false)}
+        />
+      ) : null}
+
+      {confirm === "refuse" && detail ? (
+        <ConfirmDialog
+          title={t("website.orders.refuseTitle", { number: detail.header.orderNumber })}
+          message={t("website.orders.refuseMessage")}
+          confirmLabel={t("website.orders.refuse")}
+          busy={busy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void run("refuse")}
+        >
+          <label className="add-product-publish">
+            <input
+              type="checkbox"
+              checked={restock}
+              disabled={busy}
+              data-testid="website-order-refuse-restock"
+              onChange={(event) => setRestock(event.target.checked)}
+            />
+            <span>{t("website.orders.refuseRestock")}</span>
+          </label>
+          <label className="field">
+            <span>{t("website.orders.cancelReason")}</span>
+            <textarea
+              className="input"
+              rows={2}
+              maxLength={500}
+              value={reason}
+              disabled={busy}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      ) : null}
+
       {confirm === "cancel" && detail ? (
         <ConfirmDialog
           title={t("website.orders.cancelTitle", { number: detail.header.orderNumber })}
@@ -1033,7 +1161,7 @@ function OnlineOrderDialog({
   );
 }
 
-type Action = "confirm" | "fulfil" | "cancel" | "collect";
+type Action = "confirm" | "fulfil" | "cancel" | "collect" | "refuse";
 
 function shipDefaults(detail: OrderDetailResponse): Record<number, string> {
   return Object.fromEntries(
@@ -1068,14 +1196,18 @@ function ConfirmOnWhatsApp({
   if (!phone || detail.header.status === "cancelled") return null;
   // Once fully shipped, "reply Confirm so we can start preparing it" is wrong: send "on its way".
   const shipped = detail.fulfillmentProgress.status === "fulfilled";
+  // Delivered and paid: never ask for the money again.
+  const delivered = shipped && !awaitingPayment(detail.commerce?.payment?.status);
   const href = whatsAppLink(
     phone,
-    (shipped ? orderShippedMessage : orderConfirmationMessage)({
+    (delivered ? orderDeliveredMessage : shipped ? orderShippedMessage : orderConfirmationMessage)({
       storeName: storeName || t("website.orders.ourStore"),
       orderReference: detail.header.orderNumber,
       customerName: customer?.name ?? detail.commerce?.delivery?.recipientName ?? null,
       totalLabel,
       deliveryCity: detail.commerce?.delivery?.city ?? null,
+      courierName: detail.commerce?.shipment?.courierName ?? null,
+      trackingNumber: detail.commerce?.shipment?.trackingNumber ?? null,
       language,
     }),
   );
@@ -1088,7 +1220,13 @@ function ConfirmOnWhatsApp({
       rel="noopener noreferrer"
       data-testid="website-order-whatsapp"
     >
-      {t(shipped ? "website.orders.shippedWhatsApp" : "website.orders.confirmWhatsApp")}
+      {t(
+        delivered
+          ? "website.orders.deliveredWhatsApp"
+          : shipped
+            ? "website.orders.shippedWhatsApp"
+            : "website.orders.confirmWhatsApp",
+      )}
     </a>
   );
 }

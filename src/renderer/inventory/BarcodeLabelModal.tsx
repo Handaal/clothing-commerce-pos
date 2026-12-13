@@ -7,12 +7,15 @@ import { useModalA11y } from "../shell/useModalA11y";
 export function BarcodeLabelModal({
   name,
   sku,
+  options,
   barcode,
   priceMinor,
   onClose,
 }: {
   name: string;
   sku: string;
+  /** The size and colour, printed on the label so a pile can be sorted without scanning. */
+  options?: string | null;
   barcode: string;
   priceMinor: number | null;
   onClose: () => void;
@@ -37,7 +40,8 @@ export function BarcodeLabelModal({
         <div className="barcode-label-modal__head">
           <h3>{t("inventory.barcodeLabel")}</h3>
           <p className="barcode-label-modal__sub">
-            {name} · {sku}
+            {name} · {options ? `${options} · ` : ""}
+            {sku}
           </p>
         </div>
         <label className="field barcode-label-quantity">
@@ -56,6 +60,7 @@ export function BarcodeLabelModal({
           {Array.from({ length: count }, (_, index) => (
             <section className="barcode-label" key={index}>
               <strong>{name}</strong>
+              {options ? <strong className="barcode-label__options">{options}</strong> : null}
               <small>{sku}</small>
               <svg
                 ref={(element) => {

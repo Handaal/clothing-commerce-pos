@@ -25,9 +25,11 @@ import {
 } from "./cart/cart";
 import { ClearCartButton } from "./cart/ClearCartButton";
 import { HeldCartsPanel } from "./cart/HeldCartsPanel";
+import { HoldCartDialog } from "./cart/HoldCartDialog";
 import { holdCart, listHeldCarts, removeHeldCart, type HeldCart } from "./cart/held";
 import { loadSellableCatalog, type SellableProduct, type SellableVariant } from "./catalog/catalog";
 import { CATALOG_CHANGED_EVENT } from "./catalog/catalog-events";
+import { BUSINESS_SETTINGS_CHANGED_EVENT } from "./settings/settings-events";
 import { SaleExecutor, type SaleExecutionState, type SalesGateway } from "./checkout/sale-executor";
 import { createConfiguredCommerceClient, type CommerceClientFactory } from "./commerce/client";
 import { classifyCommerceError, type CommerceErrorView } from "./commerce/errors";
@@ -56,7 +58,8 @@ import {
 import { SaleReceipt } from "./receipt/SaleReceipt";
 import { bootstrapTenants, type Tenant } from "./session/tenant";
 import { OrdersDesk } from "./orders/OrdersDesk";
-import { ActivityDesk } from "./activity/ActivityDesk";
+import { PastSales } from "./orders/PastSales";
+import { ActivityWorkspace } from "./activity/ActivityWorkspace";
 import {
   installActivityClickCapture,
   logActivity,
@@ -83,7 +86,7 @@ import type { ReturnsBridge } from "../shared/returns";
 import { OfflineStaffPinSignIn } from "./auth/OfflineStaffPinSignIn";
 import { LocalLogin } from "./auth/LocalLogin";
 import { capabilitiesForOperator } from "./auth/posCapabilities";
-import { toRosterCache } from "./auth/rosterCache";
+import { refreshRosterCache } from "./auth/rosterCache";
 import type { PosAuthBridge, PosUser } from "../shared/pos-auth";
 import type {
   PosSessionBridge,
@@ -107,6 +110,8 @@ import { accessibleSections, SECTIONS, type Capabilities, type SectionId } from 
 
 /** How often the register quietly re-reads on-hand stock (online orders sell from the same shelf). */
 const STOCK_REFRESH_MS = 20_000;
+// While the server is not answering, ask more often so the till notices when it is back.
+const STOCK_RETRY_MS = 5_000;
 // Products are heavier to read than stock (one detail read per product), so the grid refreshes on a
 // slower cadence; a product created/edited on this POS reloads it at once via CATALOG_CHANGED_EVENT.
 const CATALOG_REFRESH_MS = 180_000;
@@ -247,10 +252,7 @@ function PosRoot() {
   const isManager = snapshot?.operator.role === "admin";
   useEffect(() => {
     if (!setupTenant || !isManager || phase !== "completed") return;
-    void setupTenant
-      .listPosLogins()
-      .then((logins) => window.posAuth?.replaceRosterCache(toRosterCache(logins.items)))
-      .catch(() => undefined);
+    void refreshRosterCache(setupTenant, window.posAuth).catch(() => undefined);
   }, [setupTenant, isManager, phase]);
 
   const operator = snapshot ? sessionOperatorToPosUser(snapshot.operator) : null;
@@ -419,6 +421,13 @@ export function PosApplication({
   const [cart, setCart] = useState<readonly CartLine[]>([]);
   const [heldCarts, setHeldCarts] = useState<readonly HeldCart[]>([]);
   const [heldCartsOpen, setHeldCartsOpen] = useState(false);
+  const [holdOpen, setHoldOpen] = useState(false);
+  const [pastSalesOpen, setPastSalesOpen] = useState(false);
+  // The voucher and discount boxes stay folded away until needed, so more of the cart is in view.
+  const [discountOpen, setDiscountOpen] = useState(false);
+  // False from the moment the server stops answering until it answers again, whatever the network card says.
+  const [serverReachable, setServerReachable] = useState(true);
+  const [lastAdded, setLastAdded] = useState<{ variantId: string; at: number } | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [quoteController] = useState(() => new QuoteController());
@@ -431,16 +440,21 @@ export function PosApplication({
   const [discountDraft, setDiscountDraft] = useState("");
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [manualDiscount, setManualDiscount] = useState<ManualDiscountInput | null>(null);
-  // SDK 0.71: a manager's approval for an instant discount over the cashier's limit, and one waiting for it.
-  const [discountApprovalId, setDiscountApprovalId] = useState<string | null>(null);
-  const [discountAwaitingApproval, setDiscountAwaitingApproval] =
-    useState<ManualDiscountInput | null>(null);
+  // SDK 0.71: a manager's approval for a discount over the limit. It covers the cart as it was then, so
+  // any later change to the cart, voucher or discount drops it and payment asks again.
+  const [discountApproval, setDiscountApproval] = useState<PosApprovalResponse | null>(null);
+  const [askingDiscountApproval, setAskingDiscountApproval] = useState(false);
   const [quoteNonce, setQuoteNonce] = useState(0);
   const [priceConfirmationRequired, setPriceConfirmationRequired] = useState(false);
   const [priceChangedTotal, setPriceChangedTotal] = useState<number | null>(null);
   const [priceRefreshPending, setPriceRefreshPending] = useState(false);
   const [sellingMode, setSellingMode] = useState<"connected" | "offline">("connected");
   const [section, setSection] = useState<SectionId>("pos");
+  // An order opened from a customer's purchase history, and the customer to return to afterwards.
+  const [orderVisit, setOrderVisit] = useState<{ orderId: string; customerId: string } | null>(
+    null,
+  );
+  const [returnCustomerId, setReturnCustomerId] = useState<string | null>(null);
   const [showReturns, setShowReturns] = useState(false);
 
   // Role-based navigation. The connected operator is the server-resolved pos_pin identity (the human who
@@ -537,6 +551,11 @@ export function PosApplication({
     if (identity) cacheReceiptIdentity(identity);
   }, [identity]);
   const clientGross = cartTotal(cart);
+  // Keep the line just scanned in view when the cart is longer than its box.
+  const lastLineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (lastAdded) lastLineRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [lastAdded]);
 
   // The server quote is authoritative. Until a fresh quote is ready the client sum is shown only as a
   // non-tenderable preview; tender and checkout are gated on `quoteReady` below.
@@ -546,6 +565,15 @@ export function PosApplication({
   const discountMinor = quote ? quote.discountTotalMinor : 0;
   const manualDiscountMinor = quote ? (quote.manualDiscountMinor ?? 0) : 0;
   const netMinor = quote ? quote.totalMinor : clientGross;
+  const approvalMissing =
+    quote !== null &&
+    discountApproval === null &&
+    discountNeedsApproval({
+      limitPercent: business?.cashierDiscountLimitPercent ?? 100,
+      grossMinor,
+      promotionMinor: discountMinor,
+      manualMinor: manualDiscountMinor,
+    });
 
   useEffect(() => executor.subscribe(setSaleState), [executor]);
   useEffect(() => quoteController.subscribe(setQuoteState), [quoteController]);
@@ -659,7 +687,8 @@ export function PosApplication({
     setDiscountDraft("");
     setDiscountError(null);
     setManualDiscount(null);
-    setDiscountApprovalId(null);
+    setDiscountApproval(null);
+    setDiscountOpen(false);
     setPriceConfirmationRequired(false);
     setPriceChangedTotal(null);
     setPriceRefreshPending(false);
@@ -681,7 +710,7 @@ export function PosApplication({
     setAppliedCode(null);
     setDiscountDraft("");
     setManualDiscount(null);
-    setDiscountApprovalId(null);
+    setDiscountApproval(null);
     setSellingMode("offline");
   }, [quoteController]);
 
@@ -694,6 +723,8 @@ export function PosApplication({
       description: `Opened the ${id} section`,
       details: { to: id },
     });
+    setOrderVisit(null);
+    setReturnCustomerId(null);
     setSection(id);
   }, []);
 
@@ -836,9 +867,11 @@ export function PosApplication({
       const quantities = new Map(response.items.map((item) => [item.variantId, item.onHand]));
       if (active) setConnectedStock(quantities);
       if (active) setStockLoaded(true);
+      if (active) setServerReachable(true);
     };
     void loadStock().catch((error) => {
       console.error("[catalog] inventory availability failed", error);
+      if (active && classifyCommerceError(error).kind === "network") setServerReachable(false);
       if (active) setConnectedStock(new Map());
       if (active) setStockLoaded(false);
     });
@@ -864,13 +897,19 @@ export function PosApplication({
           if (!active) return;
           setConnectedStock(new Map(response.items.map((item) => [item.variantId, item.onHand])));
           setStockLoaded(true);
+          setServerReachable(true);
         })
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          if (active && classifyCommerceError(error).kind === "network") setServerReachable(false);
+        })
         .finally(() => {
           inFlight = false;
         });
     };
-    const timer = window.setInterval(refreshStock, STOCK_REFRESH_MS);
+    const timer = window.setInterval(
+      refreshStock,
+      serverReachable ? STOCK_REFRESH_MS : STOCK_RETRY_MS,
+    );
     const onVisible = () => {
       if (document.visibilityState === "visible") refreshStock();
     };
@@ -885,7 +924,17 @@ export function PosApplication({
       window.removeEventListener(ONLINE_ORDERS_CHANGED_EVENT, refreshStock);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [tenantClient, register, onlineToFulfil]);
+  }, [tenantClient, register, onlineToFulfil, serverReachable]);
+
+  // A sale or a price that got no answer is the first sign of a dropped connection; say so at once.
+  useEffect(() => {
+    const lost =
+      saleState.phase === "ambiguous" ||
+      (quoteState.status === "error" && quoteState.error.kind === "network");
+    if (lost) setServerReachable(false);
+    else if (quoteState.status === "ready" || saleState.phase === "success")
+      setServerReachable(true);
+  }, [saleState, quoteState]);
 
   // The product grid is loaded when the register opens; products also change outside it (the
   // Inventory desk's Add product, Admin Mobile, another till). Reload it quietly — no loading state, the
@@ -977,8 +1026,10 @@ export function PosApplication({
       if (document.visibilityState !== "hidden") refresh();
     }, CATALOG_REFRESH_MS);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(BUSINESS_SETTINGS_CHANGED_EVENT, refresh);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener(BUSINESS_SETTINGS_CHANGED_EVENT, refresh);
       window.removeEventListener("focus", onFocus);
     };
   }, [register, refreshContext]);
@@ -1030,6 +1081,7 @@ export function PosApplication({
   const changeCart = useCallback(
     (update: (current: readonly CartLine[]) => readonly CartLine[]) => {
       invalidateIntent();
+      setDiscountApproval(null);
       setCart(update);
     },
     [invalidateIntent],
@@ -1051,6 +1103,7 @@ export function PosApplication({
   }
 
   function addToCart(variant: SellableVariant) {
+    setLastAdded({ variantId: variant.variantId, at: Date.now() });
     changeCart((current) => {
       const alreadySelected =
         current.find((line) => line.variantId === variant.variantId)?.quantity ?? 0;
@@ -1060,10 +1113,11 @@ export function PosApplication({
     });
   }
 
-  function holdCurrentCart() {
+  function holdCurrentCart(name: string) {
+    setHoldOpen(false);
     if (!registerId || cart.length === 0 || locked) return;
     try {
-      holdCart(registerId, cart);
+      holdCart(registerId, cart, name);
       setHeldCarts(listHeldCarts(registerId));
       resetTransaction();
     } catch (error) {
@@ -1097,12 +1151,14 @@ export function PosApplication({
     const trimmed = codeDraft.trim();
     if (trimmed === "" || appliedCode !== null) return;
     invalidateIntent();
+    setDiscountApproval(null);
     setCodeDraft(trimmed);
     setAppliedCode(trimmed);
   }
 
   function removePromotionCode() {
     invalidateIntent();
+    setDiscountApproval(null);
     setAppliedCode(null);
     setCodeDraft("");
   }
@@ -1127,34 +1183,10 @@ export function PosApplication({
       setDiscountError(t("pos.discountTooBig"));
       return;
     }
-    if (
-      tenantClient &&
-      register &&
-      discountNeedsApproval({
-        isAdmin: operator === null || operator.role === "admin",
-        limitPercent: business?.cashierDiscountLimitPercent ?? 100,
-        discount: next,
-        basisMinor: quote?.totalMinor ?? 0,
-      })
-    ) {
-      setDiscountError(null);
-      setDiscountAwaitingApproval(next);
-      return;
-    }
-    acceptManualDiscount(next, null);
-  }
-
-  function acceptManualDiscount(next: ManualDiscountInput, approval: PosApprovalResponse | null) {
     invalidateIntent();
     setDiscountError(null);
+    setDiscountApproval(null);
     setManualDiscount(next);
-    setDiscountApprovalId(approval?.approvalId ?? null);
-    if (approval)
-      logActivity({
-        category: "sale",
-        action: "discount_approved",
-        description: `Instant discount approved by ${approval.approverName ?? "a manager"}`,
-      });
     logActivity({
       category: "sale",
       action: "manual_discount",
@@ -1165,10 +1197,20 @@ export function PosApplication({
     });
   }
 
+  function acceptDiscountApproval(approval: PosApprovalResponse) {
+    setAskingDiscountApproval(false);
+    setDiscountApproval(approval);
+    logActivity({
+      category: "sale",
+      action: "discount_approved",
+      description: `Instant discount approved by ${approval.approverName ?? "a manager"}`,
+    });
+  }
+
   function removeManualDiscount() {
     invalidateIntent();
     setManualDiscount(null);
-    setDiscountApprovalId(null);
+    setDiscountApproval(null);
     setDiscountDraft("");
     setDiscountError(null);
   }
@@ -1184,6 +1226,10 @@ export function PosApplication({
       return;
     }
     setLocalError(null);
+    if (approvalMissing) {
+      setAskingDiscountApproval(true);
+      return;
+    }
     setPayOpen(true);
   }
 
@@ -1218,7 +1264,7 @@ export function PosApplication({
       lines: cart.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
       ...(appliedCode ? { promotionCode: appliedCode } : {}),
       ...(manualDiscount ? { manualDiscount } : {}),
-      ...(manualDiscount && discountApprovalId ? { approvalId: discountApprovalId } : {}),
+      ...(manualDiscount && discountApproval ? { approvalId: discountApproval.approvalId } : {}),
       ...(customer ? { customer } : {}),
       ...(amountPaidMinor !== undefined ? { amountPaidMinor } : {}),
     });
@@ -1228,6 +1274,14 @@ export function PosApplication({
     if (returnLocked) return;
     logActivity({ category: "session", action: "sign_out", description: "Signed out of the POS" });
     resetTransaction();
+    // The next person starts on the till, never on the last person's page.
+    setSection("pos");
+    setOrderVisit(null);
+    setReturnCustomerId(null);
+    setShowReturns(false);
+    setHeldCartsOpen(false);
+    setHoldOpen(false);
+    setPastSalesOpen(false);
     setSellingMode("connected");
     setTenantId(null);
     setTenants([]);
@@ -1623,6 +1677,9 @@ export function PosApplication({
   // While a sale is in-flight, recovering, or its result is uncertain, the cart is locked: the
   // durable command is the source of truth and must be resolved (retried) before any edit.
   const locked = submitting || recovering || ambiguous;
+  const online = syncStatus.networkOnline && serverReachable;
+  const discountShown =
+    discountOpen || appliedCode !== null || manualDiscount !== null || discountError !== null;
   const promotion = quote?.promotion ?? null;
   const codeStatus = quote?.codeStatus ?? "none";
 
@@ -1643,11 +1700,13 @@ export function PosApplication({
         <strong>{register.registerName}</strong>
         <span>{register.branchName}</span>
       </div>
-      <span
-        className={`status-chip ${syncStatus.networkOnline ? "status-chip--good" : "status-chip--bad"}`}
-      >
+      <span className={`status-chip ${online ? "status-chip--good" : "status-chip--bad"}`}>
         <span className="status-chip__dot" aria-hidden="true" />
-        {syncStatus.networkOnline ? t("pos.connected") : t("pos.disconnected")}
+        {online
+          ? t("pos.connected")
+          : syncStatus.networkOnline
+            ? t("pos.serverUnreachable")
+            : t("pos.disconnected")}
       </span>
       <span
         className={`status-chip ${offlineReadiness.ready ? "status-chip--quiet" : "status-chip--warn"}`}
@@ -1719,6 +1778,9 @@ export function PosApplication({
         >
           {showReturns ? t("pos.closeReturns") : t("pos.returns")}
         </button>
+        <button className="button button--quiet" onClick={() => setPastSalesOpen(true)}>
+          {t("pos.pastSales")}
+        </button>
       </div>
     </div>
   );
@@ -1766,6 +1828,7 @@ export function PosApplication({
             bridge={returnsBridge}
             offline={offlineBridge}
             needsApproval={Boolean(business?.requireRefundApproval) && operator?.role !== "admin"}
+            canReturnOnline={operator === null || operator.role === "admin"}
           />
         </div>
       ) : null}
@@ -1834,7 +1897,11 @@ export function PosApplication({
           <div className="cart-head">
             <div className="cart-head__title">
               <h2>{t("cashier.cart")}</h2>
-              <span className="cart-head__count">{t("cashier.lines", { count: cart.length })}</span>
+              <span className="cart-head__count">
+                {cart.length === 1
+                  ? t("cashier.lineOne")
+                  : t("cashier.lines", { count: cart.length })}
+              </span>
             </div>
             <div className="cart-head__actions">
               <ClearCartButton
@@ -1846,7 +1913,7 @@ export function PosApplication({
               <button
                 className="chip-button"
                 disabled={cart.length === 0 || locked}
-                onClick={holdCurrentCart}
+                onClick={() => setHoldOpen(true)}
               >
                 {t("cashier.holdCart")}
               </button>
@@ -1867,7 +1934,11 @@ export function PosApplication({
             ) : (
               <div className="cart-lines">
                 {cart.map((line) => (
-                  <div className="cart-item" key={line.variantId}>
+                  <div
+                    className={`cart-item${lastAdded?.variantId === line.variantId ? " cart-item--new" : ""}`}
+                    key={line.variantId}
+                    ref={lastAdded?.variantId === line.variantId ? lastLineRef : undefined}
+                  >
                     <div className="cart-item__top">
                       <strong title={t("cashier.sku", { sku: line.sku })}>{line.label}</strong>
                       <button
@@ -1964,7 +2035,17 @@ export function PosApplication({
             />
           ) : null}
           <div className="promotion-panel">
-            <div className="promotion-code-row">
+            {!discountShown ? (
+              <button
+                type="button"
+                className="chip-button promotion-panel__open"
+                disabled={locked || cart.length === 0}
+                onClick={() => setDiscountOpen(true)}
+              >
+                + {t("pos.addDiscount")}
+              </button>
+            ) : null}
+            <div className="promotion-code-row" hidden={!discountShown}>
               <label className="promotion-code-field">
                 <input
                   aria-label={t("pos.promotionCode")}
@@ -1994,7 +2075,7 @@ export function PosApplication({
                 </button>
               )}
             </div>
-            <div className="manual-discount-row">
+            <div className="manual-discount-row" hidden={!discountShown}>
               <div
                 className="segmented manual-discount-kind"
                 role="radiogroup"
@@ -2139,10 +2220,12 @@ export function PosApplication({
               </p>
             ) : null}
           </div>
-          <div className="total-row">
-            <span>{t("pos.grossSubtotal")}</span>
-            <strong>{formatMoney(grossMinor, register.sellingCurrency, locale)}</strong>
-          </div>
+          {discountMinor + manualDiscountMinor > 0 ? (
+            <div className="total-row">
+              <span>{t("pos.grossSubtotal")}</span>
+              <strong>{formatMoney(grossMinor, register.sellingCurrency, locale)}</strong>
+            </div>
+          ) : null}
           {discountMinor > 0 ? (
             <div className="total-row total-row--discount">
               <span>{t("pos.promotionDiscount")}</span>
@@ -2159,6 +2242,23 @@ export function PosApplication({
               </span>
               <strong>−{formatMoney(manualDiscountMinor, register.sellingCurrency, locale)}</strong>
             </div>
+          ) : null}
+          {approvalMissing ? (
+            <p className="promotion-note approval-note" role="status">
+              <span>{t("mgrApproval.needed")}</span>
+              <button
+                type="button"
+                className="chip-button"
+                disabled={locked}
+                onClick={() => setAskingDiscountApproval(true)}
+              >
+                {t("mgrApproval.askNow")}
+              </button>
+            </p>
+          ) : discountApproval ? (
+            <p className="promotion-note" role="status">
+              {t("mgrApproval.approvedBy", { name: discountApproval.approverName ?? "—" })}
+            </p>
           ) : null}
           <div className="total-row total-row--due">
             <span>{t("pay.amountDue")}</span>
@@ -2245,30 +2345,34 @@ export function PosApplication({
               </kbd>
             ) : null}
           </button>
-          {discountAwaitingApproval && tenantClient && register ? (
+          {holdOpen ? (
+            <HoldCartDialog onHold={holdCurrentCart} onCancel={() => setHoldOpen(false)} />
+          ) : null}
+          {pastSalesOpen ? (
+            <PastSales
+              client={tenantClient}
+              branchId={register.branchId}
+              identity={identity}
+              onClose={() => setPastSalesOpen(false)}
+            />
+          ) : null}
+          {askingDiscountApproval && approvalMissing ? (
             <ApprovalDialog
               client={tenantClient}
               registerId={register.registerId}
               kind="discount"
-              detail={
-                discountAwaitingApproval.kind === "percentage"
-                  ? t("mgrApproval.discountPercent", {
-                      percent: discountAwaitingApproval.percentBp / 100,
-                    })
-                  : t("mgrApproval.discountAmount", {
-                      amount: formatMoney(
-                        discountAwaitingApproval.amountMinor,
-                        register.sellingCurrency,
-                        locale,
-                      ),
-                    })
-              }
-              onApproved={(approval) => {
-                const next = discountAwaitingApproval;
-                setDiscountAwaitingApproval(null);
-                acceptManualDiscount(next, approval);
-              }}
-              onCancel={() => setDiscountAwaitingApproval(null)}
+              // The whole cut the manager is agreeing to, voucher included, on this exact cart.
+              detail={t("mgrApproval.discountTotal", {
+                amount: formatMoney(
+                  discountMinor + manualDiscountMinor,
+                  register.sellingCurrency,
+                  locale,
+                ),
+                total: formatMoney(grossMinor, register.sellingCurrency, locale),
+              })}
+              amountMinor={manualDiscountMinor}
+              onApproved={acceptDiscountApproval}
+              onCancel={() => setAskingDiscountApproval(false)}
             />
           ) : null}
           {payOpen ? (
@@ -2355,7 +2459,19 @@ export function PosApplication({
           {section === "pos" ? (
             (drawer.openScreen ?? posContent)
           ) : section === "orders" ? (
-            <OrdersDesk client={tenantClient} identity={identity} />
+            <OrdersDesk
+              client={tenantClient}
+              identity={identity}
+              initialOrderId={orderVisit?.orderId ?? null}
+              onBackToCustomer={
+                orderVisit
+                  ? () => {
+                      handleNavigate("customers");
+                      setReturnCustomerId(orderVisit.customerId);
+                    }
+                  : undefined
+              }
+            />
           ) : section === "inventory" ? (
             <InventoryDesk client={tenantClient} canEditThreshold={capabilities.settings} />
           ) : section === "customers" ? (
@@ -2364,6 +2480,15 @@ export function PosApplication({
               currency={register.sellingCurrency}
               identity={identity}
               registerId={register.registerId}
+              initialCustomerId={returnCustomerId}
+              onOpenOrder={
+                capabilities.orders
+                  ? (orderId, customerId) => {
+                      handleNavigate("orders");
+                      setOrderVisit({ orderId, customerId });
+                    }
+                  : undefined
+              }
             />
           ) : section === "vouchers" ? (
             <VouchersDesk client={tenantClient} currency={register.sellingCurrency} />
@@ -2405,7 +2530,7 @@ export function PosApplication({
           ) : section === "reports" ? (
             <ReportsDesk client={tenantClient} />
           ) : section === "activity" ? (
-            <ActivityDesk />
+            <ActivityWorkspace client={tenantClient} online={syncStatus.networkOnline} />
           ) : section === "review" ? (
             <ReviewDesk
               client={tenantClient}

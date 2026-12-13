@@ -8,6 +8,7 @@ import type {
 import { classifyCommerceError } from "../commerce/errors";
 import { formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 
 interface Draft {
   usageLimit: string;
@@ -26,6 +27,20 @@ const EMPTY: Draft = {
   perRedemption: "",
   perGrant: "",
 };
+
+function toDraft(response: PromotionChannelPoliciesResponse): Draft {
+  const pos = response.policies.find((policy) => policy.channel === "pos");
+  if (!pos) return EMPTY;
+  const money = (minor: number | null) => (minor === null ? "" : minorToMajorInput(minor));
+  return {
+    usageLimit: pos.usageLimit === null ? "" : String(pos.usageLimit),
+    offlineEnabled: pos.offlineEnabled,
+    quota: pos.offlineQuotaPerGrant === null ? "" : String(pos.offlineQuotaPerGrant),
+    requiresApproval: pos.requiresAdminCredentials,
+    perRedemption: money(pos.maxDiscountPerRedemptionMinor),
+    perGrant: money(pos.maxDiscountPerGrantMinor),
+  };
+}
 
 /**
  * ADR-042 §5 / D-7: the voucher's POS limit (independent of the website) and its offline terms. Offline
@@ -49,25 +64,7 @@ export function VoucherChannelPanel({
 
   const apply = useCallback((response: PromotionChannelPoliciesResponse) => {
     setPolicies(response);
-    const pos = response.policies.find((policy) => policy.channel === "pos");
-    setDraft(
-      pos
-        ? {
-            usageLimit: pos.usageLimit === null ? "" : String(pos.usageLimit),
-            offlineEnabled: pos.offlineEnabled,
-            quota: pos.offlineQuotaPerGrant === null ? "" : String(pos.offlineQuotaPerGrant),
-            requiresApproval: pos.requiresAdminCredentials,
-            perRedemption:
-              pos.maxDiscountPerRedemptionMinor === null
-                ? ""
-                : minorToMajorInput(pos.maxDiscountPerRedemptionMinor),
-            perGrant:
-              pos.maxDiscountPerGrantMinor === null
-                ? ""
-                : minorToMajorInput(pos.maxDiscountPerGrantMinor),
-          }
-        : EMPTY,
-    );
+    setDraft(toDraft(response));
   }, []);
 
   useEffect(() => {
@@ -207,9 +204,14 @@ export function VoucherChannelPanel({
           {message.text}
         </p>
       ) : null}
-      <button className="button" disabled={busy} onClick={() => void save()}>
-        {t("voucherChannel.save")}
-      </button>
+      <SaveBar
+        inline
+        dirty={policies !== null && JSON.stringify(draft) !== JSON.stringify(toDraft(policies))}
+        busy={busy}
+        saveLabel={t("voucherChannel.save")}
+        onSave={() => void save()}
+        onDiscard={() => policies && setDraft(toDraft(policies))}
+      />
     </section>
   );
 }

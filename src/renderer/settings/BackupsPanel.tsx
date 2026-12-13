@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { classifyCommerceError } from "../commerce/errors";
 import { formatDateTime } from "../format";
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { buildSupportBundle, supportBundleFileName } from "./support-bundle";
@@ -191,14 +192,6 @@ export function BackupsPanel({
               >
                 {busy === "run" ? t("backups.running") : t("backups.runNow")}
               </button>
-              <button
-                type="button"
-                className="button"
-                disabled={busy !== null || !dirty}
-                onClick={() => void save()}
-              >
-                {busy === "save" ? t("settings.saving") : t("settings.saveChanges")}
-              </button>
             </div>
             <h3>{t("backups.history")}</h3>
             {status.runs.length === 0 ? (
@@ -242,6 +235,12 @@ export function BackupsPanel({
           {busy === "logs" ? t("backups.logsSaving") : t("backups.logsButton")}
         </button>
       </section>
+      <SaveBar
+        dirty={dirty}
+        busy={busy !== null}
+        onSave={() => void save()}
+        onDiscard={() => status && apply(status)}
+      />
     </div>
   );
 }

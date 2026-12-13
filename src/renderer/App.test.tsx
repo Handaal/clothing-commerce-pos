@@ -244,6 +244,14 @@ function connectedFixture(
         },
       ],
     })),
+    // Whole products in one read: built from the list and the single reads above, so a test only changes those.
+    listProductDetails: vi.fn(async () => {
+      const list = await tenantClient.listProducts();
+      return {
+        ...list,
+        items: await Promise.all(list.items.map((item) => tenantClient.getProduct(item.id))),
+      };
+    }),
     posQuote: posQuoteFn,
     createPosSale,
   } as unknown as TenantCommerceClient;
@@ -778,6 +786,12 @@ function payWithCash(cashReceivedMajor: string) {
   fireEvent.click(screen.getByRole("button", { name: "Complete sale" }));
 }
 
+/** The voucher and instant-discount boxes stay folded until someone asks for them. */
+function openDiscounts() {
+  const button = screen.queryByRole("button", { name: "+ Voucher or discount" });
+  if (button) fireEvent.click(button);
+}
+
 describe("connected POS promotions", () => {
   it("applies an automatic promotion, tenders net, and shows the discount on the receipt", async () => {
     const posQuote = vi.fn<TenantCommerceClient["posQuote"]>(async (body) =>
@@ -851,6 +865,7 @@ describe("connected POS promotions", () => {
     fireEvent.change(await screen.findByLabelText("Instant discount"), {
       target: { value: "10" },
     });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply discount" }));
     await waitFor(() =>
       expect(posQuote).toHaveBeenLastCalledWith(
@@ -875,6 +890,7 @@ describe("connected POS promotions", () => {
     fireEvent.change(await screen.findByLabelText("Instant discount"), {
       target: { value: "150" },
     });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply discount" }));
     expect(await screen.findByText(/Enter a discount above zero/)).toBeTruthy();
   });
@@ -911,6 +927,7 @@ describe("connected POS promotions", () => {
     );
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "SAVE10" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Ten Off")).toBeTruthy();
     await waitFor(() =>
@@ -936,6 +953,7 @@ describe("connected POS promotions", () => {
     render(<PosApplication auth={fixture.auth} clientFactory={fixture.clientFactory} />);
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "NOPE" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText(/isn.t available/)).toBeTruthy();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -964,6 +982,7 @@ describe("connected POS promotions", () => {
     render(<PosApplication auth={fixture.auth} clientFactory={fixture.clientFactory} />);
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "SAVE10" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Ten Off")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -995,6 +1014,7 @@ describe("connected POS promotions", () => {
     render(<PosApplication auth={fixture.auth} clientFactory={fixture.clientFactory} />);
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "SAVE10" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Members Twenty")).toBeTruthy();
     expect(screen.getByText(/better automatic promotion applied/)).toBeTruthy();
@@ -1035,6 +1055,7 @@ describe("connected POS promotions", () => {
     );
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "LAST1" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Last Voucher")).toBeTruthy();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -1119,6 +1140,7 @@ describe("connected POS promotions", () => {
     );
     await addOneAndReady();
     fireEvent.change(screen.getByLabelText("Promotion code"), { target: { value: "SAVE10" } });
+    openDiscounts();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Ten Off")).toBeTruthy();
 

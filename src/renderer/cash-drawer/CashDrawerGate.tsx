@@ -261,7 +261,7 @@ export function CashDrawerGate({
           currency={currency}
           operator={operator}
           money={money}
-          onSaved={() => void sync()}
+          onSaved={sync}
           onClose={() => setMoving(false)}
         />
       ) : null}
@@ -674,7 +674,8 @@ function CashMoveDialog({
   currency: string;
   operator: CashDrawerOperator;
   money: (minor: number) => string;
-  onSaved: () => void;
+  /** Sends the saved move on; resolves when the server has answered (or there is no connection). */
+  onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -684,8 +685,15 @@ function CashMoveDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [moves, setMoves] = useState<readonly LocalCashMovement[]>([]);
-  const dialogRef = useModalA11y<HTMLFormElement>(() => (busy ? undefined : onClose()));
+  const [leaving, setLeaving] = useState(false);
   const minor = parseMajorToMinor(amount);
+  // Cash that was typed but never recorded leaves the drawer short with no trace, so closing asks first.
+  function close() {
+    if (busy) return;
+    if (amount.trim() !== "" && !leaving) setLeaving(true);
+    else onClose();
+  }
+  const dialogRef = useModalA11y<HTMLFormElement>(close);
 
   const load = useCallback(async () => {
     setMoves(await bridge.movements(shift.id).catch(() => []));
@@ -705,28 +713,56 @@ function CashMoveDialog({
       setError(t("drawer.move.reasonRequired"));
       return;
     }
+    if (await record(kind, minor, reason.trim())) {
+      setAmount("");
+      setReason("");
+    }
+  }
+
+  async function record(
+    moveKind: CashMovementKind,
+    amountMinor: number,
+    moveReason: string,
+  ): Promise<boolean> {
     setBusy(true);
     setError(null);
+    setLeaving(false);
     try {
-      await bridge.recordMovement({
+      const saved = await bridge.recordMovement({
         shiftId: shift.id,
         registerId: shift.registerId,
-        kind,
-        amountMinor: minor,
-        reason: reason.trim(),
+        kind: moveKind,
+        amountMinor,
+        reason: moveReason,
         operatorMembershipId: operator.membershipId,
         operatorName: operator.name,
       });
-      setAmount("");
-      setReason("");
-      await load();
-      onSaved();
+      await onSaved();
+      const latest = await bridge.movements(shift.id).catch(() => []);
+      setMoves(latest);
+      // The server refuses cash out of more than the drawer holds; say so while the cash is in hand.
+      const refused = latest.find((move) => move.id === saved.id)?.lastSyncError;
+      if (refused) setError(t("drawer.move.refusedBody", { message: refused }));
+      return !refused;
     } catch {
       setError(t("drawer.saveFailed"));
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  const undoReason = (move: LocalCashMovement) =>
+    t("drawer.move.undoReason", { reason: move.reason }).slice(0, 200);
+  const undoPrefix = t("drawer.move.undoReason", { reason: "" }).trim();
+  const isUndone = (move: LocalCashMovement) =>
+    moves.some(
+      (other) =>
+        other.kind !== move.kind &&
+        other.amountMinor === move.amountMinor &&
+        other.reason === undoReason(move) &&
+        other.occurredAt >= move.occurredAt &&
+        !other.lastSyncError,
+    );
 
   return (
     <div
@@ -768,7 +804,10 @@ function CashMoveDialog({
             placeholder="0.00"
             value={amount}
             disabled={busy}
-            onChange={(event) => setAmount(event.target.value)}
+            onChange={(event) => {
+              setAmount(event.target.value);
+              setLeaving(false);
+            }}
           />
         </label>
         <label className="field">
@@ -799,20 +838,41 @@ function CashMoveDialog({
                   {move.kind === "in" ? t("drawer.move.in") : t("drawer.move.out")}
                 </span>{" "}
                 <strong>{money(move.amountMinor)}</strong> · {move.reason} ·{" "}
-                <span className="muted">{formatDateTime(move.occurredAt, locale)}</span>
+                <span className="muted">{formatDateTime(move.occurredAt, locale)}</span>{" "}
                 {move.lastSyncError ? (
-                  <span className="notice notice--warning">
-                    {" "}
-                    {t("drawer.syncError", { message: move.lastSyncError })}
+                  <span className="pill pill--bad" title={move.lastSyncError}>
+                    {t("drawer.move.refused")}
                   </span>
-                ) : null}
+                ) : move.reason.startsWith(undoPrefix) ? null : isUndone(move) ? (
+                  <span className="pill">{t("drawer.move.undone")}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="chip-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void record(
+                        move.kind === "in" ? "out" : "in",
+                        move.amountMinor,
+                        undoReason(move),
+                      )
+                    }
+                  >
+                    {t("drawer.move.undo")}
+                  </button>
+                )}
               </li>
             ))}
           </ul>
         ) : null}
+        {leaving && amount.trim() !== "" ? (
+          <p className="notice notice--warning" role="alert">
+            {t("drawer.move.unsaved", { amount: minor === null ? amount : money(minor) })}
+          </p>
+        ) : null}
         <div className="cash-drawer-close__actions">
-          <button type="button" className="button button--quiet" disabled={busy} onClick={onClose}>
-            {t("drawer.done")}
+          <button type="button" className="button button--quiet" disabled={busy} onClick={close}>
+            {leaving && amount.trim() !== "" ? t("drawer.move.discard") : t("drawer.done")}
           </button>
           <button type="submit" className="button" disabled={busy || minor === null}>
             {busy

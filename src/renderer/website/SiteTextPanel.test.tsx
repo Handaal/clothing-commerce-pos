@@ -47,7 +47,7 @@ describe("SiteTextPanel", () => {
     }
     expect(field("bestSellersTitle").placeholder).toBe("Best sellers");
     expect(field("termsIntro").placeholder).toContain("Zee Store");
-    expect((screen.getByTestId("website-site-text-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("website-site-text-save")).toBeNull();
   });
 
   it("saves edited text, a custom FAQ and contact details", async () => {
@@ -85,6 +85,24 @@ describe("SiteTextPanel", () => {
     fireEvent.click(screen.getByTestId("website-site-text-save"));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].siteText).toMatchObject({ arabicWebsite: true });
+  });
+
+  it("edits a promise box's text and hides a box, and showing it again is no change (SDK 0.77)", async () => {
+    const { client, update } = fakeClient();
+    wrap(client);
+    const toggle = await screen.findByTestId("website-site-text-box-returns-shown");
+    expect(field("trustDeliveryTitle").placeholder).toContain("{freeDeliveryOver}");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("website-site-text-save")).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.change(field("trustCodTitle"), { target: { value: "Pay at your door" } });
+    fireEvent.click(screen.getByTestId("website-site-text-save"));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].siteText).toMatchObject({
+      trustCodTitle: "Pay at your door",
+      hiddenBoxes: ["returns"],
+    });
   });
 
   it("an empty promo list hides the bar and is saved as []", async () => {
@@ -125,7 +143,7 @@ describe("SiteTextPanel", () => {
     fireEvent.click(screen.getByTestId("website-site-text-save"));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(field("footerTagline").value).toBe("Hello");
-    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText("You have unsaved changes")).toBeTruthy();
   });
 
   it("uses Arabic labels when the till is in Arabic", async () => {
@@ -133,6 +151,9 @@ describe("SiteTextPanel", () => {
     const { client } = fakeClient();
     wrap(client);
     expect(await screen.findByText("الشريط الترويجي")).toBeTruthy();
-    expect(screen.getByText("نصوص الموقع", { exact: false })).toBeTruthy();
+    expect(screen.queryByText("حفظ نصوص الموقع")).toBeNull();
+    fireEvent.change(field("footerTagline"), { target: { value: "Hello" } });
+    expect(screen.getByText("لديك تغييرات غير محفوظة")).toBeTruthy();
+    expect(screen.getByText("حفظ نصوص الموقع")).toBeTruthy();
   });
 });

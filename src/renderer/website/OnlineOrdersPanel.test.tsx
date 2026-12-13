@@ -528,4 +528,26 @@ describe("online orders list fields (SDK 0.51)", () => {
     expect(within(row).getByText("Karim Nabil")).toBeTruthy();
     expect(within(row).getByText("Alexandria")).toBeTruthy();
   });
+
+  it("closes a shipped order whose parcel came back unpaid", async () => {
+    const refused = detail(DONE, "W-1000", [2, 1], "cancelled");
+    refused.header.deliveryRefused = true;
+    const refuseDelivery = vi.fn().mockResolvedValue(refused);
+    const client = { ...makeClient(), refuseDelivery };
+    wrap(<OnlineOrdersPanel client={client as never} canFulfill canCancel canCollect />);
+    await screen.findByTestId(`website-order-${OPEN}`);
+    fireEvent.click(screen.getByTestId("website-orders-view-toCollect"));
+    const dialog = await openOrder(DONE);
+    fireEvent.click(within(dialog).getByTestId("website-order-refuse"));
+    const ask = await screen.findByRole("alertdialog").catch(() => document.body);
+    const buttons = within(ask as HTMLElement).getAllByRole("button", {
+      name: "Customer refused the parcel",
+    });
+    fireEvent.click(buttons[buttons.length - 1]!);
+    await waitFor(() =>
+      expect(refuseDelivery).toHaveBeenCalledWith(
+        expect.objectContaining({ orderId: DONE, restock: true }),
+      ),
+    );
+  });
 });

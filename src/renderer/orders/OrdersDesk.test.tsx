@@ -22,6 +22,29 @@ const makeOrder = (
   placedAt: "2026-11-13T12:00:00.000Z",
 });
 
+describe("OrdersDesk opened from a customer", () => {
+  it("loads the requested order and offers the way back", async () => {
+    const id = "11111111-1111-4111-8111-111111111109";
+    const getOrder = vi.fn().mockReturnValue(new Promise(() => undefined));
+    const client = {
+      listOrders: vi
+        .fn()
+        .mockResolvedValue({ items: [], pageInfo: { hasMore: false, nextCursor: null } }),
+      getOrder,
+    } as unknown as TenantCommerceClient;
+    const onBack = vi.fn();
+    const view = render(
+      <I18nProvider>
+        <OrdersDesk client={client} initialOrderId={id} onBackToCustomer={onBack} />
+      </I18nProvider>,
+    );
+    expect(getOrder).toHaveBeenCalledExactlyOnceWith(id);
+    fireEvent.click(screen.getByRole("button", { name: "Back to customer" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+});
+
 describe("OrdersDesk channel filter", () => {
   it("offers All / POS / Online only (fulfillment lives in Website Management) and filters by channel", async () => {
     const orders = [

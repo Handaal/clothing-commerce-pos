@@ -8,6 +8,7 @@ import type {
 import { useCallback, useEffect, useState, Fragment } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -235,16 +236,20 @@ function CollectionEditor({
           {fieldError}
         </span>
       ) : null}
+      <SaveBar
+        inline
+        dirty={dirty}
+        busy={busy}
+        testId="website-collection-save"
+        onSave={save}
+        onDiscard={() => {
+          setName(collection.name);
+          setSlug(collection.slug);
+          setDescription(collection.description ?? "");
+          setFieldError(null);
+        }}
+      />
       <div className="button-row settings-grid__wide">
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={!dirty || busy}
-          data-testid="website-collection-save"
-          onClick={save}
-        >
-          {t("website.saveChanges")}
-        </button>
         {collection.status !== "active" ? (
           <button
             type="button"
@@ -375,6 +380,11 @@ function CategoryEditor({
   const [position, setPosition] = useState(String(category.position));
   const [busy, setBusy] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const dirty =
+    name.trim() !== category.name ||
+    slug.trim() !== category.slug ||
+    description.trim() !== (category.description ?? "") ||
+    position.trim() !== String(category.position);
 
   async function act(work: () => Promise<unknown>) {
     setBusy(true);
@@ -456,17 +466,20 @@ function CategoryEditor({
           {fieldError}
         </span>
       ) : null}
-      <div className="button-row settings-grid__wide">
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={busy}
-          data-testid="website-category-save"
-          onClick={save}
-        >
-          {t("website.saveChanges")}
-        </button>
-      </div>
+      <SaveBar
+        inline
+        dirty={dirty}
+        busy={busy}
+        testId="website-category-save"
+        onSave={save}
+        onDiscard={() => {
+          setName(category.name);
+          setSlug(category.slug);
+          setDescription(category.description ?? "");
+          setPosition(String(category.position));
+          setFieldError(null);
+        }}
+      />
       <ArabicTextFields client={client} entityType="category" entityId={category.id} />
       <CatalogImagePicker
         client={client}
@@ -485,6 +498,7 @@ function CategoryEditor({
         }}
       />
       <SizeGuideEditor
+        key={JSON.stringify(category.sizeGuide ?? null)}
         guide={category.sizeGuide ?? null}
         busy={busy}
         onSave={(sizeGuide) =>
@@ -526,6 +540,24 @@ const toDraft = (guide: SizeGuide | null): GuideDraft =>
         note: "",
       };
 
+const splitList = (v: string) =>
+  v
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** What a size chart says, ignoring spacing and empty rows: two equal ones need no save. */
+const guideContent = (draft: GuideDraft): string =>
+  JSON.stringify([
+    draft.title.trim(),
+    draft.unit,
+    splitList(draft.columns),
+    draft.rows
+      .map((r) => [r.size.trim(), splitList(r.values)] as const)
+      .filter(([size, values]) => size !== "" || values.length > 0),
+    draft.note.trim(),
+  ]);
+
 /** Size chart: columns and each size's values as comma-separated lists (one value per column). */
 function SizeGuideEditor({
   guide,
@@ -539,17 +571,12 @@ function SizeGuideEditor({
   const { t } = useI18n();
   const [draft, setDraft] = useState<GuideDraft>(() => toDraft(guide));
   const [error, setError] = useState<string | null>(null);
-  const split = (v: string) =>
-    v
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean);
 
   function save() {
-    const columns = split(draft.columns);
+    const columns = splitList(draft.columns);
     const rows = draft.rows
       .filter((r) => r.size.trim())
-      .map((r) => ({ size: r.size.trim(), values: split(r.values) }));
+      .map((r) => ({ size: r.size.trim(), values: splitList(r.values) }));
     if (columns.length < 1 || columns.length > 8) return setError(t("website.guide.columnsError"));
     if (rows.length < 1 || rows.some((r) => r.values.length !== columns.length))
       return setError(t("website.guide.rowsError", { count: columns.length }));
@@ -657,15 +684,6 @@ function SizeGuideEditor({
         >
           {t("website.guide.addSize")}
         </button>
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={busy}
-          data-testid="website-guide-save"
-          onClick={save}
-        >
-          {t("website.guide.save")}
-        </button>
         {guide ? (
           <button
             type="button"
@@ -678,6 +696,18 @@ function SizeGuideEditor({
           </button>
         ) : null}
       </div>
+      <SaveBar
+        inline
+        dirty={guideContent(draft) !== guideContent(toDraft(guide))}
+        busy={busy}
+        saveLabel={t("website.guide.save")}
+        testId="website-guide-save"
+        onSave={save}
+        onDiscard={() => {
+          setDraft(toDraft(guide));
+          setError(null);
+        }}
+      />
     </div>
   );
 }

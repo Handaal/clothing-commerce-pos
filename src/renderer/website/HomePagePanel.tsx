@@ -8,6 +8,7 @@ import { ApiHttpError, CommerceSdkError } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { loadAllProducts, type ProductItem } from "./access";
@@ -565,26 +566,14 @@ function HomePageEditor({
           </button>
         </div>
       ) : null}
-      <div className="website-savebar">
-        {dirty ? <span className="pill pill--warn">{t("website.unsaved")}</span> : null}
-        <button
-          type="button"
-          className="button button--quiet"
-          disabled={!dirty || busy}
-          onClick={() => setConfirmDiscard(true)}
-        >
-          {t("website.discard")}
-        </button>
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={busy || !dirty}
-          data-testid="website-home-save"
-          onClick={() => void save()}
-        >
-          {saving ? t("website.saving") : t("website.home.save")}
-        </button>
-      </div>
+      <SaveBar
+        dirty={dirty}
+        busy={busy}
+        saveLabel={t("website.home.save")}
+        testId="website-home-save"
+        onSave={() => void save()}
+        onDiscard={() => setConfirmDiscard(true)}
+      />
 
       {confirmDiscard ? (
         <ConfirmDialog

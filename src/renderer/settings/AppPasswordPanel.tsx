@@ -142,9 +142,11 @@ export function AppPasswordPanel({
         </div>
       ) : null}
       <div className="button-row">
-        <button type="submit" className="button button--complete" disabled={busy}>
-          {user.hasAppPassword ? t("appPassword.saveReset") : t("appPassword.saveGive")}
-        </button>
+        {password || again ? (
+          <button type="submit" className="button button--complete" disabled={busy}>
+            {user.hasAppPassword ? t("appPassword.saveReset") : t("appPassword.saveGive")}
+          </button>
+        ) : null}
         {user.hasAppPassword ? (
           confirmRemove ? (
             <button

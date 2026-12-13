@@ -10,6 +10,7 @@ import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { describeWebsiteError } from "./errors";
+import { announceOnlineOrdersChanged } from "./online-orders-events";
 import { PanelHead } from "./PanelHead";
 import { formatDateTime } from "../format";
 
@@ -60,6 +61,7 @@ export function ReturnRequestsPanel({ client }: { client: ReturnRequestsClient }
         idempotencyKey: crypto.randomUUID(),
       });
       toast.success(t(`website.returns.done.${status}`));
+      announceOnlineOrdersChanged();
       await load();
     } catch (err) {
       toast.error(describeWebsiteError(err, t));

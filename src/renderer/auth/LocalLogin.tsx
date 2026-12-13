@@ -161,7 +161,7 @@ export function LocalLogin({
               >
                 <span className="roster__name">{entry.name}</span>
                 <span className={`pill ${entry.role === "admin" ? "pill--good" : ""}`}>
-                  {t(`login.role.${entry.role}`)}
+                  {t(entry.owner ? "login.role.owner" : `login.role.${entry.role}`)}
                 </span>
               </button>
             </li>
