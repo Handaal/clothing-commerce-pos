@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, net, safeStorage, screen, session, shell } from "electron";
 import path from "node:path";
 
 import { registerActivityIpc } from "./activity/ipc";
@@ -17,11 +17,13 @@ import { resolveMainApiOrigin } from "./runtime-config";
 import { secureWebPreferences } from "./security";
 import { registerPrintingIpc } from "./printing/ipc";
 import { registerViewIpc } from "./view-ipc";
+import { WindowStateStore } from "./window-state";
 
 function createWindow(rendererUrl: string): void {
+  const windowState = new WindowStateStore(app.getPath("userData"));
+  const opened = windowState.read(screen.getAllDisplays().map((display) => display.workArea));
   const window = new BrowserWindow({
-    width: 1080,
-    height: 720,
+    ...opened.bounds,
     minWidth: 720,
     minHeight: 480,
     show: false,
@@ -31,7 +33,13 @@ function createWindow(rendererUrl: string): void {
     },
   });
 
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    if (opened.maximized) window.maximize();
+    window.show();
+  });
+  window.on("close", () =>
+    windowState.write({ maximized: window.isMaximized(), bounds: window.getNormalBounds() }),
+  );
 
   // Chromium can lose renderer input focus after a native window steals OS focus — most notably the
   // receipt print dialog and shell.openExternal. When that happens text fields silently ignore

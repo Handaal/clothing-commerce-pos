@@ -38,14 +38,13 @@ it("previews each change as it is made and saves the whole design", async () => 
     </I18nProvider>,
   );
   const footer = await screen.findByTestId("receipt-footerNote");
-  const save = screen.getByTestId("receipt-save") as HTMLButtonElement;
-  expect(save.disabled).toBe(true);
+  expect(screen.queryByTestId("receipt-save")).toBeNull();
   fireEvent.change(footer, { target: { value: "Exchange within 14 days" } });
   expect(screen.getAllByText("Exchange within 14 days")).toHaveLength(2);
   expect(screen.getByText("Maadi")).toBeTruthy();
   fireEvent.click(screen.getByTestId("receipt-showBranch"));
   expect(screen.queryByText("Maadi")).toBeNull();
-  fireEvent.click(save);
+  fireEvent.click(screen.getByTestId("receipt-save"));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
   expect(updateBusinessSettings).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -55,4 +54,5 @@ it("previews each change as it is made and saves the whole design", async () => 
       }),
     }),
   );
+  await waitFor(() => expect(screen.queryByTestId("receipt-save")).toBeNull());
 });

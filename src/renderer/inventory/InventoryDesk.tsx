@@ -1,7 +1,9 @@
 import type {
   InventoryListResponse,
   InventoryLocation,
+  ProductDetailListResponse,
   TenantCommerceClient,
+  UnstockedVariant,
 } from "@shifted/clothing-commerce-sdk";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -12,11 +14,13 @@ import { AddProductModal } from "./AddProductModal";
 import { announceCatalogChanged } from "../catalog/catalog-events";
 import { leafCategoryIds, loadActiveCategories } from "../catalog/categories";
 import { BarcodeLabelModal } from "./BarcodeLabelModal";
+import { ReceiveDeliveryModal } from "./ReceiveDeliveryModal";
 import { DEFAULT_LOW_STOCK_THRESHOLD, stockLevel } from "./stock-level";
 import { BUSINESS_CURRENCY, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { AdminGate } from "../shell/AdminGate";
 import { Icons } from "../shell/icons";
 import { useI18n } from "../shell/i18n";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -54,6 +58,7 @@ type ReceiveDraft = {
   kind: "receive";
   variantId: string;
   productName: string;
+  optionSummary: string | null;
   sku: string;
   inventoryLocationId: string;
   quantity: string;
@@ -64,6 +69,7 @@ type AdjustDraft = {
   kind: "adjust";
   variantId: string;
   productName: string;
+  optionSummary: string | null;
   sku: string;
   inventoryLocationId: string;
   expectedVersion: number;
@@ -74,6 +80,7 @@ type TransferDraft = {
   kind: "transfer";
   variantId: string;
   productName: string;
+  optionSummary: string | null;
   sku: string;
   sourceInventoryLocationId: string;
   destinationInventoryLocationId: string;
@@ -122,6 +129,9 @@ export function InventoryDesk({
   const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [addingProduct, setAddingProduct] = useState(false);
+  const [receivingDelivery, setReceivingDelivery] = useState(false);
+  // Active sizes that never had stock here. They used to be invisible on this page.
+  const [unstocked, setUnstocked] = useState<readonly UnstockedVariant[]>([]);
   const [labelRow, setLabelRow] = useState<StockRow | null>(null);
   // Running-low threshold editor (business setting; the inventory list carries the saved value).
   const [thresholdDraft, setThresholdDraft] = useState<string | null>(null);
@@ -198,19 +208,21 @@ export function InventoryDesk({
   const loadCategories = useCallback(async () => {
     const categories = await loadActiveCategories(client);
     const byId = new Map(categories.map((category) => [category.id, category]));
-    const productIds: string[] = [];
+    const details: ProductDetailListResponse["items"][number][] = [];
     const statuses = new Map<string, ProductStatus>();
     let cursor: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
+    for (let page = 0; page < 200; page += 1) {
       // No status filter: archived products are listed too, so their rows can be marked and reactivated.
-      const response = await client.listProducts({ limit: 100, ...(cursor ? { cursor } : {}) });
-      productIds.push(...response.items.map((item) => item.id));
-      for (const item of response.items) statuses.set(item.id, item.status);
+      const response = await client.listProductDetails({
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      });
+      details.push(...response.items);
+      for (const item of response.items) statuses.set(item.product.id, item.product.status);
       if (!response.pageInfo.hasMore || !response.pageInfo.nextCursor) break;
       cursor = response.pageInfo.nextCursor;
     }
     setStatusByProduct(statuses);
-    const details = await Promise.all(productIds.map((id) => client.getProduct(id)));
     const byProduct = new Map<string, string[]>();
     const idsByProduct = new Map<string, string[]>();
     const mainByProduct = new Map<string, string>();
@@ -264,6 +276,8 @@ export function InventoryDesk({
     setError(null);
     try {
       setList(await client.listInventory({ inventoryLocationId: locationId, limit: 100 }));
+      const never = await client.listUnstockedVariants({ inventoryLocationId: locationId });
+      setUnstocked(never.items);
     } catch (err) {
       setError(classifyCommerceError(err).message);
     } finally {
@@ -347,6 +361,10 @@ export function InventoryDesk({
         toast.error(t("inventory.err.countNonNeg"));
         return;
       }
+      if (draft.note.trim() === "") {
+        toast.error(t("inventory.err.reason"));
+        return;
+      }
       void run(
         () =>
           client.adjustInventory({
@@ -355,7 +373,7 @@ export function InventoryDesk({
             inventoryLocationId: draft.inventoryLocationId,
             countedQuantity,
             expectedVersion: draft.expectedVersion,
-            ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
+            note: draft.note.trim(),
           }),
         t("inventory.ok.counted", { count: countedQuantity, sku: draft.sku }),
       );
@@ -452,9 +470,13 @@ export function InventoryDesk({
       ? []
       : list.items.filter((row) => {
           if (
-            normalizedQuery !== "" &&
-            !row.productName.toLowerCase().includes(normalizedQuery) &&
-            !row.sku.toLowerCase().includes(normalizedQuery)
+            !normalizedQuery
+              .split(/\s+/u)
+              .every((word) =>
+                `${row.productName} ${row.optionSummary ?? ""} ${row.sku} ${row.barcode ?? ""}`
+                  .toLowerCase()
+                  .includes(word),
+              )
           ) {
             return false;
           }
@@ -476,6 +498,19 @@ export function InventoryDesk({
   const trackedSkuCount = liveListRows.length;
   // One item = one product, however many sizes/colours (SKUs) it has.
   const trackedItemCount = new Set(liveListRows.map((row) => row.productId)).size;
+  const shownUnstocked = unstocked.filter(
+    (item) =>
+      (brandFilter === "" || item.brandId === brandFilter) &&
+      (categoryFilter === "" ||
+        (categoriesByProduct.get(item.productId) ?? []).includes(categoryFilter)) &&
+      normalizedQuery
+        .split(/\s+/u)
+        .every((word) =>
+          `${item.productName} ${item.optionSummary ?? ""} ${item.sku} ${item.barcode ?? ""}`
+            .toLowerCase()
+            .includes(word),
+        ),
+  );
   const archivedItemCount = new Set(
     (list?.items ?? []).filter(isArchived).map((row) => row.productId),
   ).size;
@@ -580,7 +615,7 @@ export function InventoryDesk({
           head,
           alignEnd: valuesRevealed ? [4, 5, 6] : [4],
           body: visibleRows.map((row) => [
-            `${row.productName} · ${row.sku}${isArchived(row) ? ` (${t("inventory.archived")})` : ""}`,
+            `${row.productName}${row.optionSummary ? ` · ${row.optionSummary}` : ""} · ${row.sku}${isArchived(row) ? ` (${t("inventory.archived")})` : ""}`,
             brandNames.get(row.brandId) ?? "—",
             categoryLabel(row),
             row.barcode ?? "—",
@@ -668,6 +703,14 @@ export function InventoryDesk({
             disabled={busy}
           >
             {t("orders.refresh")}
+          </button>
+          <button
+            className="button button--quiet"
+            onClick={() => setReceivingDelivery(true)}
+            disabled={busy || !locationId}
+            data-testid="receive-delivery"
+          >
+            {t("delivery.title")}
           </button>
           <button
             className="button button--icon"
@@ -825,7 +868,6 @@ export function InventoryDesk({
                 <th>{t("inventory.category")}</th>
                 <th>{t("inventory.barcode")}</th>
                 <th className="end">{t("inventory.onHand")}</th>
-                <th className="end">{t("inventory.version")}</th>
                 <th className="end">{t("staff.actions")}</th>
               </tr>
             </thead>
@@ -852,7 +894,10 @@ export function InventoryDesk({
                       {archived ? (
                         <span className="pill stock-archived-pill">{t("inventory.archived")}</span>
                       ) : null}
-                      <small>{t("cashier.sku", { sku: row.sku })}</small>
+                      <small>
+                        {row.optionSummary ? <b>{row.optionSummary} · </b> : null}
+                        {t("cashier.sku", { sku: row.sku })}
+                      </small>
                     </td>
                     <td className="muted">{brandNames.get(row.brandId) ?? "—"}</td>
                     <td className="muted">{categoryLabel(row)}</td>
@@ -887,7 +932,6 @@ export function InventoryDesk({
                         <strong>{row.onHand}</strong>
                       </span>
                     </td>
-                    <td className="end muted">{row.version}</td>
                     <td className="end">
                       <div className="row-menu-wrap">
                         <button
@@ -993,6 +1037,7 @@ export function InventoryDesk({
                                         kind: "receive",
                                         variantId: row.variantId,
                                         productName: row.productName,
+                                        optionSummary: row.optionSummary ?? null,
                                         sku: row.sku,
                                         inventoryLocationId: row.inventoryLocationId,
                                         quantity: "",
@@ -1014,6 +1059,7 @@ export function InventoryDesk({
                                         kind: "adjust",
                                         variantId: row.variantId,
                                         productName: row.productName,
+                                        optionSummary: row.optionSummary ?? null,
                                         sku: row.sku,
                                         inventoryLocationId: row.inventoryLocationId,
                                         expectedVersion: row.version,
@@ -1036,6 +1082,7 @@ export function InventoryDesk({
                                         kind: "transfer",
                                         variantId: row.variantId,
                                         productName: row.productName,
+                                        optionSummary: row.optionSummary ?? null,
                                         sku: row.sku,
                                         sourceInventoryLocationId: row.inventoryLocationId,
                                         destinationInventoryLocationId:
@@ -1080,7 +1127,7 @@ export function InventoryDesk({
             </tbody>
           </table>
         </div>
-        {loading ? <SkeletonTable rows={6} cols={6} label={t("inventory.loading")} /> : null}
+        {loading ? <SkeletonTable rows={6} cols={5} label={t("inventory.loading")} /> : null}
         {!loading && visibleRows.length === 0 ? (
           <p className="staff-empty">
             {normalizedQuery === "" ? t("inventory.noStock") : t("inventory.noMatch", { query })}
@@ -1111,6 +1158,77 @@ export function InventoryDesk({
         ) : null}
       </section>
 
+      {shownUnstocked.length > 0 ? (
+        <section className="staff-card" data-testid="inventory-unstocked">
+          <div className="staff-card__head">
+            <h2>{t("inventory.unstocked.title", { count: shownUnstocked.length })}</h2>
+          </div>
+          <p className="muted">{t("inventory.unstocked.help")}</p>
+          <div className="staff-table-wrap">
+            <table className="staff-table">
+              <tbody>
+                {shownUnstocked.slice(0, 50).map((item) => (
+                  <tr key={item.variantId}>
+                    <td>
+                      <strong>{item.productName}</strong>
+                      <small>
+                        {item.optionSummary ? <b>{item.optionSummary} · </b> : null}
+                        {t("cashier.sku", { sku: item.sku })}
+                      </small>
+                    </td>
+                    <td className="muted">{brandNames.get(item.brandId) ?? "—"}</td>
+                    <td className="end">
+                      <button
+                        type="button"
+                        className="row-action"
+                        disabled={busy || !locationId}
+                        onClick={() =>
+                          locationId &&
+                          setDraft({
+                            kind: "receive",
+                            variantId: item.variantId,
+                            productName: item.productName,
+                            optionSummary: item.optionSummary,
+                            sku: item.sku,
+                            inventoryLocationId: locationId,
+                            quantity: "",
+                            supplierReference: "",
+                            note: "",
+                          })
+                        }
+                      >
+                        {t("inventory.receive")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {shownUnstocked.length > 50 ? (
+            <p className="muted">
+              {t("inventory.unstocked.more", { count: shownUnstocked.length - 50 })}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {receivingDelivery && locationId ? (
+        <ReceiveDeliveryModal
+          client={client}
+          locations={locations}
+          defaultLocationId={locationId}
+          onClose={() => setReceivingDelivery(false)}
+          onReceived={(quantity, receivedInto) => {
+            setReceivingDelivery(false);
+            toast.success(
+              t("inventory.ok.received", { quantity, location: locationName(receivedInto) }),
+            );
+            void loadLevels();
+            announceCatalogChanged();
+          }}
+        />
+      ) : null}
       {addingProduct ? (
         <AddProductModal
           client={client}
@@ -1134,6 +1252,7 @@ export function InventoryDesk({
         <BarcodeLabelModal
           name={labelRow.productName}
           sku={labelRow.sku}
+          options={labelRow.optionSummary}
           barcode={labelRow.barcode}
           priceMinor={labelRow.sellingPriceMinor}
           onClose={() => setLabelRow(null)}
@@ -1147,6 +1266,7 @@ export function InventoryDesk({
           onSave={saveThreshold}
           busy={busy}
           saveLabel={t("staff.save")}
+          draft={thresholdDraft}
         >
           <p className="muted">{t("inventory.stock.thresholdHelp")}</p>
           <label className="field">
@@ -1179,6 +1299,7 @@ export function InventoryDesk({
           onClose={() => setDraft(null)}
           onSave={submitDraft}
           busy={busy}
+          draft={draft.kind === "edit" ? draft : undefined}
           saveLabel={
             draft.kind === "receive"
               ? t("inventory.receive")
@@ -1189,7 +1310,12 @@ export function InventoryDesk({
                   : t("inventory.transfer")
           }
         >
-          {draft.kind !== "edit" ? <p className="muted">{draft.productName}</p> : null}
+          {draft.kind !== "edit" ? (
+            <p className="muted">
+              {draft.productName}
+              {draft.optionSummary ? ` · ${draft.optionSummary}` : ""}
+            </p>
+          ) : null}
           {draft.kind === "edit" ? (
             <>
               <p className="muted">{t("cashier.sku", { sku: draft.sku })}</p>
@@ -1265,10 +1391,7 @@ export function InventoryDesk({
           ) : draft.kind === "adjust" ? (
             <>
               <p className="muted">
-                {t("inventory.atVersion", {
-                  location: locationName(draft.inventoryLocationId),
-                  version: draft.expectedVersion,
-                })}
+                {t("inventory.countAt", { location: locationName(draft.inventoryLocationId) })}
               </p>
               <label className="field">
                 {t("inventory.countedQuantity")}
@@ -1279,9 +1402,10 @@ export function InventoryDesk({
                 />
               </label>
               <label className="field">
-                {t("inventory.note")}
+                {t("inventory.reason")}
                 <input
                   value={draft.note}
+                  placeholder={t("inventory.reasonExample")}
                   onChange={(e) => setDraft({ ...draft, note: e.target.value })}
                 />
               </label>
@@ -1336,6 +1460,7 @@ function Modal({
   onSave,
   busy,
   saveLabel,
+  draft,
 }: {
   title: string;
   children: ReactNode;
@@ -1343,6 +1468,8 @@ function Modal({
   onSave: () => void;
   busy: boolean;
   saveLabel: string;
+  /** The record being edited: Save appears once it changed. Omit when creating or for an action. */
+  draft?: unknown;
 }) {
   const { t } = useI18n();
   const dialogRef = useModalA11y<HTMLDivElement>(onClose);
@@ -1355,9 +1482,11 @@ function Modal({
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button className="button" onClick={onSave} disabled={busy}>
-            {saveLabel}
-          </button>
+          <WhenChanged value={draft}>
+            <button className="button" onClick={onSave} disabled={busy}>
+              {saveLabel}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

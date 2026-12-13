@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { useToast } from "../shell/Toast";
 import { describeWebsiteError } from "./errors";
 
@@ -165,17 +166,18 @@ function ArabicTextEditor({
           ) : null}
         </label>
       ))}
-      <div className="button-row">
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={!dirty || busy}
-          data-testid={`website-arabic-${entityType}-save`}
-          onClick={() => void save()}
-        >
-          {t("website.arabic.save")}
-        </button>
-      </div>
+      <SaveBar
+        inline
+        dirty={dirty}
+        busy={busy}
+        saveLabel={t("website.arabic.save")}
+        testId={`website-arabic-${entityType}-save`}
+        onSave={() => void save()}
+        onDiscard={() => {
+          setForm(saved);
+          setIssue(null);
+        }}
+      />
     </fieldset>
   );
 }

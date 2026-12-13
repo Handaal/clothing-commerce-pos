@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BUSINESS_CURRENCY } from "../money";
 import { ReturnsTab } from "../settings/SettingsDesk";
 import { useI18n } from "../shell/i18n";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -330,14 +331,16 @@ function CheckoutEditor({
           <button className="button button--quiet" onClick={onCancel} disabled={saving}>
             {t("common.cancel")}
           </button>
-          <button
-            className="button button--complete"
-            disabled={saving || !draft.brandId || !draft.inventoryLocationId}
-            data-testid="website-checkout-save"
-            onClick={onSave}
-          >
-            {saving ? t("website.saving") : t("website.saveChanges")}
-          </button>
+          <WhenChanged value={draft}>
+            <button
+              className="button button--complete"
+              disabled={saving || !draft.brandId || !draft.inventoryLocationId}
+              data-testid="website-checkout-save"
+              onClick={onSave}
+            >
+              {saving ? t("website.saving") : t("website.saveChanges")}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

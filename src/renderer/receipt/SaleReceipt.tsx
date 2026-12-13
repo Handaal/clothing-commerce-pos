@@ -1,6 +1,7 @@
 import type { CreatePosSaleResponse } from "@shifted/clothing-commerce-sdk";
 import { useRef } from "react";
 
+import { formatMoney } from "../money";
 import { receiptDesignOf, type ReceiptIdentity } from "../pos/receipt-identity";
 import { useI18n } from "../shell/i18n";
 import type { ReceiptSale } from "./compose";
@@ -55,7 +56,7 @@ export function SaleReceipt({
   customerName: string | null;
   onNewSale: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const paperRef = useRef<HTMLDivElement>(null);
   const { printing, print } = usePrintReceipt();
   const design = receiptDesignOf(identity);
@@ -63,6 +64,8 @@ export function SaleReceipt({
   const send = (auto: boolean) =>
     void print({ sale, identity, design, paper: paperIn(paperRef), auto });
   useAutoPrint(receipt.order.id, design.printOnSale, () => send(true));
+
+  const change = sale.payments.reduce((sum, payment) => sum + (payment.changeMinor ?? 0), 0);
 
   return (
     <main className="receipt-shell">
@@ -76,6 +79,12 @@ export function SaleReceipt({
             <h1>{t("receipt.order", { number: receipt.order.orderNumber })}</h1>
           </div>
         </div>
+        {change > 0 ? (
+          <p className="receipt-change" role="status" data-testid="change-due">
+            <span>{t("receipt.changeDue")}</span>
+            <strong>{formatMoney(change, sale.currency, locale)}</strong>
+          </p>
+        ) : null}
         <div className="receipt-roll" ref={paperRef}>
           <ReceiptPaper sale={sale} identity={identity} design={design} />
         </div>

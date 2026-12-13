@@ -70,10 +70,6 @@ describe.skipIf(!url)("POS Website → Site text with the real API", { timeout: 
       heading: "Prices",
       body: "Prices include VAT.\n\n- Shown in EGP\n- Confirmed at checkout",
     });
-    await waitFor(() =>
-      expect((screen.getByTestId("website-site-text-save") as HTMLButtonElement).disabled).toBe(
-        true,
-      ),
-    );
+    await waitFor(() => expect(screen.queryByTestId("website-site-text-save")).toBeNull());
   });
 });

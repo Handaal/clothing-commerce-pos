@@ -79,10 +79,14 @@ export function DailySalesReport({ data }: { data: DailySalesReportResponse }) {
       <div className="staff-stats">
         <div className="staff-stat staff-stat--accent">
           <span>{t("daily.netSales")}</span>
-          <strong>{money(totals.net)}</strong>
+          <strong>{money(totals.net - totals.refunds)}</strong>
           <small className="insight-hint">
             {t("daily.perSellingDay", {
-              amount: money(totals.sellingDays ? Math.round(totals.net / totals.sellingDays) : 0),
+              amount: money(
+                totals.sellingDays
+                  ? Math.round((totals.net - totals.refunds) / totals.sellingDays)
+                  : 0,
+              ),
             })}
           </small>
         </div>
@@ -164,7 +168,7 @@ export function DailySalesReport({ data }: { data: DailySalesReportResponse }) {
           <div className="staff-stats">
             <div className="staff-stat">
               <span>{t("daily.netSales")}</span>
-              <strong>{money(detail.netSalesMinor)}</strong>
+              <strong>{money(detail.netSalesMinor - detail.refundsMinor)}</strong>
               <small className="insight-hint">
                 {t("daily.grossLessDiscounts", {
                   gross: money(detail.grossSalesMinor),
@@ -307,7 +311,7 @@ export function DailySalesReport({ data }: { data: DailySalesReportResponse }) {
                 </td>
                 <td>{num(day.unitsSold)}</td>
                 <td>
-                  <strong>{money(day.netSalesMinor)}</strong>
+                  <strong>{money(day.netSalesMinor - day.refundsMinor)}</strong>
                 </td>
                 <td>{day.discountsMinor ? `−${money(day.discountsMinor)}` : "—"}</td>
                 <td>{day.orderCount ? money(day.averageOrderMinor) : "—"}</td>

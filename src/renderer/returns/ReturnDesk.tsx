@@ -17,9 +17,11 @@ import type {
 import { formatMoney } from "../money";
 import { formatDateTime } from "../format";
 import { useI18n } from "../shell/i18n";
+import { SkeletonLines } from "../shell/Skeleton";
 import type { PosRegister } from "../pos/context";
 import { CONNECTION_REQUIRED, returnFailure, type ReturnIntent } from "./commands.mjs";
 import { ApprovalDialog } from "../pos/ApprovalDialog";
+import { estimateRefundParts, isCashOnly, refundParts, type RefundPart } from "./refund-parts";
 
 interface Props {
   client: TenantCommerceClient;
@@ -36,6 +38,8 @@ interface Props {
   offline?: Pick<OfflineBridge, "prepareReturnGrant">;
   /** SDK 0.71: the business asks for a manager's approval before a return at the till. */
   needsApproval?: boolean;
+  /** Website orders can be returned here too; only for someone allowed to make returns themselves. */
+  canReturnOnline?: boolean;
 }
 /** One item being returned: how many, why, and whether it goes back on the shelf. */
 type Selection = { quantity: number; reason: string; disposition: "restock" | "non_restock" };
@@ -47,6 +51,15 @@ const QUICK_REASON_KEYS = [
   "returns.quick.damaged",
   "returns.quick.wrongItem",
 ] as const;
+
+/** Why the server says a sale cannot come back; each has its own plain sentence. */
+const RETURN_REFUSALS = new Set([
+  "RETURNS_DISABLED",
+  "ORDER_NOT_RETURNABLE",
+  "PAYMENT_NOT_CAPTURED",
+  "RETURN_WINDOW_EXPIRED",
+  "RETURN_QUANTITY_EXCEEDED",
+]);
 
 /**
  * Returns & refunds, as a guided flow: 1 find the sale → 2 pick the items (how many, why, back to
@@ -62,12 +75,14 @@ export function ReturnDesk({
   bridge = window.returns,
   offline,
   needsApproval = false,
+  canReturnOnline = false,
 }: Props) {
   const { t, locale } = useI18n();
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const [orders, setOrders] = useState<OrderListResponse | null>(null);
   const [query, setQuery] = useState("");
+  const [channel, setChannel] = useState<"pos" | "online">("pos");
   const [order, setOrder] = useState<OrderDetailResponse | null>(null);
   const [eligibility, setEligibility] = useState<ReturnEligibilityResponse | null>(null);
   const [history, setHistory] = useState<ReturnDetailResponse[]>([]);
@@ -101,7 +116,11 @@ export function ReturnDesk({
   const displayReply = useCallback(
     async (reply: ReturnReply) => {
       setWorkflow(reply.workflow);
-      setError(reply.error?.message ?? null);
+      setError(
+        reply.error?.code === "REFUND_EXCEEDS_PAID"
+          ? t("returns.err.exceedsPaid")
+          : (reply.error?.message ?? null),
+      );
       setUncertain(
         reply.workflow?.stage === "prepared"
           ? "create"
@@ -116,7 +135,10 @@ export function ReturnDesk({
       )
         setRecoveryChecked(true);
       if (reply.workflow?.result) {
-        setResult(reply.workflow.result);
+        const latest = reply.workflow.result;
+        setResult(latest);
+        // The same return in the list below must not still say "to hand back" once it was paid.
+        setHistory((current) => current.map((item) => (item.id === latest.id ? latest : item)));
         setReview(false);
         try {
           const [detail, eligible] = await Promise.all([
@@ -130,7 +152,7 @@ export function ReturnDesk({
         }
       }
     },
-    [client],
+    [client, t],
   );
 
   useEffect(() => {
@@ -250,8 +272,8 @@ export function ReturnDesk({
     (cursor?: string) =>
       read(async () => {
         const next = await client.listOrders({
-          channel: "pos",
-          branchId: register.branchId,
+          channel,
+          ...(channel === "pos" ? { branchId: register.branchId } : {}),
           status: "placed",
           limit: 50,
           ...(cursor ? { cursor } : {}),
@@ -261,7 +283,7 @@ export function ReturnDesk({
         );
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is stable in behaviour (refs only)
-    [client, register.branchId],
+    [client, register.branchId, channel],
   );
   // Recent till sales load by themselves as soon as the desk is connected and nothing is in progress.
   const autoLoaded = useRef(false);
@@ -284,7 +306,7 @@ export function ReturnDesk({
     setSelection({});
     setReview(false);
     setResult(null);
-    setReference(defaultReference());
+    setReference(defaultReference(isCashOnly(eligible.payments ?? [])));
     setCashConfirmed(false);
     setOfflineGrant(null);
     if (offline && eligible.eligible) {
@@ -303,8 +325,10 @@ export function ReturnDesk({
         .catch(() => setOfflineGrant(null));
     }
   }
-  function defaultReference() {
-    return t("returns.defaultReference", { register: register.registerName });
+  function defaultReference(cashOnly: boolean) {
+    return t(cashOnly ? "returns.defaultReference" : "returns.defaultReferenceAny", {
+      register: register.registerName,
+    });
   }
   function startOver() {
     if (activeWorkflow || pendingRef.current) return;
@@ -359,19 +383,31 @@ export function ReturnDesk({
   const restock = lines.some((line) => line.disposition === "restock");
   const unitsChosen = lines.reduce((sum, line) => sum + line.quantity, 0);
 
+  const fullPrice = lines.reduce((sum, line) => {
+    const eligible = eligibility?.lines.find((item) => item.orderLineId === line.orderLineId);
+    return sum + (eligible?.unitPriceMinor ?? 0) * line.quantity;
+  }, 0);
   // A guide figure only: the paid share of each line (order total net of delivery ÷ gross of lines).
   // The server works out the exact refund when the return is accepted.
-  const estimatedRefund = (() => {
+  const refundValue = (() => {
     if (!order || !eligibility) return 0;
     const gross = order.lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
     const paid = order.header.totalMinor - (order.header.deliveryFeeMinor ?? 0);
     const ratio = gross > 0 ? Math.min(1, paid / gross) : 1;
-    const raw = lines.reduce((sum, line) => {
-      const eligible = eligibility.lines.find((item) => item.orderLineId === line.orderLineId);
-      return sum + (eligible ? eligible.unitPriceMinor * line.quantity : 0);
-    }, 0);
-    return Math.min(Math.round(raw * ratio), eligibility.maxRefundableMinor);
+    return Math.round(fullPrice * ratio);
   })();
+  // What the customer still owes on this sale comes off first; only the rest is handed back.
+  const estimatedCredit = Math.min(refundValue, eligibility?.debt?.owedMinor ?? 0);
+  const estimatedRefund =
+    Math.min(refundValue, eligibility?.maxRefundableMinor ?? 0) - estimatedCredit;
+  const discounted = !!order && refundValue < fullPrice;
+  const estimatedParts = estimateRefundParts(
+    estimatedRefund,
+    eligibility?.payments,
+    eligibility?.debt,
+  );
+  // The items are worth more than the customer has paid (and not yet got back) on this sale.
+  const exceedsPaid = !!eligibility && refundValue > eligibility.maxRefundableMinor;
 
   function update(id: string, change: Partial<Selection>) {
     setSelection((current) => {
@@ -401,7 +437,11 @@ export function ReturnDesk({
     )
       return;
     if (kind === "create" && (!valid || !review)) return;
-    if (kind === "create" && needsApproval && !approvalRef.current) {
+    if (
+      kind === "create" &&
+      (needsApproval || eligibility.approvalRequired) &&
+      !approvalRef.current
+    ) {
       setAskingApproval(true);
       return;
     }
@@ -422,8 +462,6 @@ export function ReturnDesk({
               ...(approvalRef.current ? { approvalId: approvalRef.current } : {}),
             })
           : await bridge.settle(await session(), result!.id, reference.trim());
-      // An approval is used once; the next return asks again.
-      if (kind === "create") approvalRef.current = null;
       await displayReply(response);
     } catch (failure) {
       const view = returnFailure(failure);
@@ -434,6 +472,8 @@ export function ReturnDesk({
         setConnected(false);
       }
     } finally {
+      // An approval is used once, accepted or refused; the next try asks again.
+      if (kind === "create") approvalRef.current = null;
       pendingRef.current = false;
       setPending(false);
     }
@@ -449,6 +489,20 @@ export function ReturnDesk({
     const key = `returns.methodName.${method}`;
     const label = t(key);
     return label === key ? method : label;
+  }
+  /** Which payment gets how much back. Nothing to add when it is all one cash payment. */
+  function partsList(parts: readonly RefundPart[], currency: string) {
+    if (parts.length === 0 || (parts.length === 1 && isCashOnly(parts))) return null;
+    return (
+      <ul className="returns-parts" aria-label={t("returns.partsLabel")}>
+        {parts.map((part, index) => (
+          <li key={index}>
+            <span>{methodLabel(part.method)}</span>
+            <strong>{formatMoney(part.amountMinor, currency, locale)}</strong>
+          </li>
+        ))}
+      </ul>
+    );
   }
   function refundStatusLabel(status: string) {
     const key = `returns.refundStatus.${status}`;
@@ -467,6 +521,9 @@ export function ReturnDesk({
     });
   }, [orders, query]);
 
+  // The return on screen is not repeated under "previous returns".
+  const earlier = history.filter((item) => item.id !== result?.id);
+  const cashOnly = !result || isCashOnly(refundParts(result));
   const step: 1 | 2 | 3 | 4 = result ? 4 : review ? 3 : order && eligibility ? 2 : 1;
 
   function receipt(value: ReturnDetailResponse, compact = false) {
@@ -485,10 +542,12 @@ export function ReturnDesk({
             <time dateTime={value.createdAt}>{formatDateTime(value.createdAt, locale)}</time>
           </div>
           <span className={`return-status return-status--${value.refund.status}`}>
-            {t("returns.refundStatus", {
-              amount: formatMoney(value.refund.amountMinor, value.refund.currency, locale),
-              status: refundStatusLabel(value.refund.status),
-            })}
+            {value.refund.amountMinor === 0 && value.debtCreditMinor
+              ? t("returns.nothingToHandBack")
+              : t("returns.refundStatus", {
+                  amount: formatMoney(value.refund.amountMinor, value.refund.currency, locale),
+                  status: refundStatusLabel(value.refund.status),
+                })}
           </span>
         </header>
         <ul className="return-receipt__lines">
@@ -504,9 +563,20 @@ export function ReturnDesk({
             </li>
           ))}
         </ul>
-        {!compact ? (
+        {value.debtCreditMinor ? (
           <p className="return-receipt__note">
-            {t("returns.method", { method: methodLabel(value.refund.method) })}
+            {t("returns.offDebt", {
+              amount: formatMoney(value.debtCreditMinor, value.currency, locale),
+            })}
+          </p>
+        ) : null}
+        {!compact && value.refund.amountMinor > 0 ? (
+          <p className="return-receipt__note">
+            {t("returns.method", {
+              method: refundParts(value)
+                .map((part) => methodLabel(part.method))
+                .join(" + "),
+            })}
             {value.refund.settledAt
               ? ` · ${t("returns.settledAt", { when: formatDateTime(value.refund.settledAt, locale) })}`
               : ""}
@@ -535,7 +605,11 @@ export function ReturnDesk({
           client={client}
           registerId={register.registerId}
           kind="refund"
-          detail={t("mgrApproval.refundDetail", { order: order.header.orderNumber })}
+          detail={`${t("mgrApproval.refundDetail", { order: order.header.orderNumber })} · ${formatMoney(
+            estimatedRefund,
+            order.header.currency,
+            locale,
+          )}`}
           onApproved={(approval) => {
             approvalRef.current = approval.approvalId;
             setAskingApproval(false);
@@ -583,7 +657,10 @@ export function ReturnDesk({
           {t("returns.noDurable")}
         </p>
       ) : null}
-      {!recoveryChecked || uncertain ? (
+      {bridge && !recoveryChecked && !uncertain && !error && connected ? (
+        <SkeletonLines lines={5} label={t("returns.opening")} />
+      ) : null}
+      {uncertain || (!recoveryChecked && error) ? (
         <div className="returns-banner">
           <p>{t("returns.confirmingPrev")}</p>
           <button
@@ -626,8 +703,35 @@ export function ReturnDesk({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <p className="returns-hint">{t("returns.ordersFrom", { branch: register.branchName })}</p>
-          {orders === null ? (
+          {canReturnOnline ? (
+            <div className="returns-chips" role="radiogroup" aria-label={t("returns.channel")}>
+              {(["pos", "online"] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={channel === value}
+                  className={`returns-chip${channel === value ? " is-active" : ""}`}
+                  onClick={() => {
+                    if (channel === value) return;
+                    setChannel(value);
+                    setOrders(null);
+                    autoLoaded.current = false;
+                  }}
+                >
+                  {t(`returns.channel.${value}`)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <p className="returns-hint">
+            {channel === "pos"
+              ? t("returns.ordersFrom", { branch: register.branchName })
+              : t("returns.ordersOnline")}
+          </p>
+          {orders === null && pending ? (
+            <SkeletonLines lines={5} label={t("orders.loadingOrders")} />
+          ) : orders === null ? (
             <button className="button" onClick={() => void loadRecentSales()}>
               {t("returns.loadConnected")}
             </button>
@@ -685,11 +789,14 @@ export function ReturnDesk({
               </p>
             </div>
             <div className="returns-order-card__side">
-              <span
-                className={`return-status ${eligibility.eligible ? "return-status--succeeded" : "return-status--failed"}`}
-              >
-                {eligibility.eligible ? t("returns.eligible") : t("returns.notEligible")}
-              </span>
+              {/* Once this return is in, whether the rest could go back too is only noise. */}
+              {!result ? (
+                <span
+                  className={`return-status ${eligibility.eligible ? "return-status--succeeded" : "return-status--failed"}`}
+                >
+                  {eligibility.eligible ? t("returns.eligible") : t("returns.notEligible")}
+                </span>
+              ) : null}
               {!result ? (
                 <button
                   className="button button--quiet"
@@ -701,8 +808,12 @@ export function ReturnDesk({
               ) : null}
             </div>
           </div>
-          {!eligibility.eligible && eligibility.reason ? (
-            <p className="notice notice--warning">{eligibility.reason}</p>
+          {!result && !eligibility.eligible ? (
+            <p className="notice notice--warning">
+              {t(
+                `returns.why.${RETURN_REFUSALS.has(eligibility.reason ?? "") ? eligibility.reason : "other"}`,
+              )}
+            </p>
           ) : null}
           {offlineGrant && offlineGrant.orderId === order.header.id ? (
             <p className="returns-hint" role="status">
@@ -869,6 +980,11 @@ export function ReturnDesk({
                       {t("returns.estimatedRefund", {
                         amount: formatMoney(estimatedRefund, eligibility.currency, locale),
                       })}
+                      {estimatedCredit > 0
+                        ? ` · ${t("returns.offDebt", {
+                            amount: formatMoney(estimatedCredit, eligibility.currency, locale),
+                          })}`
+                        : ""}
                     </span>
                   ) : null}
                   {unitsChosen > 0 && !reasonsOk ? (
@@ -914,6 +1030,26 @@ export function ReturnDesk({
                   amount: formatMoney(estimatedRefund, eligibility.currency, locale),
                 })}
               </p>
+              {estimatedCredit > 0 ? (
+                <p>
+                  <strong>
+                    {t("returns.offDebt", {
+                      amount: formatMoney(estimatedCredit, eligibility.currency, locale),
+                    })}
+                  </strong>
+                </p>
+              ) : null}
+              {discounted ? (
+                <p className="returns-hint">
+                  {t("returns.discountShare", {
+                    price: formatMoney(fullPrice, eligibility.currency, locale),
+                  })}
+                </p>
+              ) : null}
+              {partsList(estimatedParts, eligibility.currency)}
+              {exceedsPaid ? (
+                <p className="notice notice--warning">{t("returns.err.exceedsPaid")}</p>
+              ) : null}
               <p className="returns-hint">
                 {restock
                   ? t("returns.restockDestination", {
@@ -946,14 +1082,23 @@ export function ReturnDesk({
             <>
               {receipt(result)}
               {result.refund.status === "pending" &&
+              result.refund.amountMinor > 0 &&
+              result.refund.method !== "electronic" &&
+              !eligibility.policy.manualRefundsEnabled ? (
+                <p className="notice notice--warning" role="note">
+                  {t("returns.manualOff")}
+                </p>
+              ) : null}
+              {result.refund.status === "pending" &&
+              result.refund.amountMinor > 0 &&
               result.refund.method !== "electronic" &&
               eligibility.policy.manualRefundsEnabled &&
               (eligibility.policy.maxManualRefundMinor === null ||
                 result.refund.amountMinor <= eligibility.policy.maxManualRefundMinor) ? (
                 <div className="returns-card return-settlement">
-                  <h3>{t("returns.recordCashRefund")}</h3>
+                  <h3>{t(cashOnly ? "returns.recordCashRefund" : "returns.recordRefund")}</h3>
                   <p className="returns-handback">
-                    {t("returns.handBackNote", {
+                    {t(cashOnly ? "returns.handBackNote" : "returns.handBackPartsNote", {
                       amount: formatMoney(
                         result.refund.amountMinor,
                         result.refund.currency,
@@ -961,6 +1106,7 @@ export function ReturnDesk({
                       ),
                     })}
                   </p>
+                  {partsList(refundParts(result), result.refund.currency)}
                   <label>
                     {t("returns.settlementReference")}
                     <input
@@ -977,7 +1123,7 @@ export function ReturnDesk({
                       disabled={locked}
                       onChange={(event) => setCashConfirmed(event.target.checked)}
                     />
-                    <span>{t("returns.cashAttest")}</span>
+                    <span>{t(cashOnly ? "returns.cashAttest" : "returns.partsAttest")}</span>
                   </label>
                   <button
                     className="button"
@@ -985,8 +1131,8 @@ export function ReturnDesk({
                     onClick={() => void submit("settle")}
                   >
                     {uncertain === "settle"
-                      ? t("returns.retryCash")
-                      : t("returns.recordCashRefund")}
+                      ? t(cashOnly ? "returns.retryCash" : "returns.retryRefund")
+                      : t(cashOnly ? "returns.recordCashRefund" : "returns.recordRefund")}
                   </button>
                 </div>
               ) : null}
@@ -1007,12 +1153,12 @@ export function ReturnDesk({
             </>
           ) : null}
 
-          {history.length > 0 ? (
+          {earlier.length > 0 ? (
             <details className="returns-history">
               <summary>
-                {t("returns.previousReturns")} ({history.length})
+                {t("returns.previousReturns")} ({earlier.length})
               </summary>
-              {history.map((item) => (
+              {earlier.map((item) => (
                 <div key={item.id} className="returns-history__item">
                   {receipt(item, true)}
                   {!result ? (
@@ -1021,7 +1167,7 @@ export function ReturnDesk({
                       disabled={!connected || locked || activeWorkflow}
                       onClick={() => {
                         setResult(item);
-                        setReference(defaultReference());
+                        setReference(defaultReference(isCashOnly(refundParts(item))));
                         setCashConfirmed(false);
                       }}
                     >

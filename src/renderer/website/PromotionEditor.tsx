@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useI18n } from "../shell/i18n";
 import { DateTimeField } from "../shell/DateTimeField";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -496,18 +497,20 @@ export function PromotionEditor({
           <button className="button button--quiet" onClick={onCancel} disabled={saving}>
             {t("common.cancel")}
           </button>
-          <button
-            className="button button--complete"
-            disabled={saving}
-            data-testid="website-promo-submit"
-            onClick={() => void submit()}
-          >
-            {saving
-              ? t("website.saving")
-              : promotion
-                ? t("website.saveChanges")
-                : t("website.promo.createCta")}
-          </button>
+          <WhenChanged value={promotion ? form : undefined}>
+            <button
+              className="button button--complete"
+              disabled={saving}
+              data-testid="website-promo-submit"
+              onClick={() => void submit()}
+            >
+              {saving
+                ? t("website.saving")
+                : promotion
+                  ? t("website.saveChanges")
+                  : t("website.promo.createCta")}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

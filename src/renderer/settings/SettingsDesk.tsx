@@ -14,12 +14,14 @@ import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { ReceiptPage } from "../receipt/ReceiptPage";
 import { useI18n } from "../shell/i18n";
 import { PALETTE_LIST } from "../shell/palettes";
+import { SaveBar, WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines, SkeletonTable } from "../shell/Skeleton";
 import { useTheme } from "../shell/theme";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
 import { MyAccountPanel } from "./MyAccountPanel";
+import { announceBusinessSettingsChanged } from "./settings-events";
 import { OverridePasswordPanel } from "./OverridePasswordPanel";
 import type { PosAuthBridge, PosUser } from "../../shared/pos-auth";
 import { setTapSoundEnabled, tapSoundEnabled } from "../shell/tap-sound";
@@ -239,6 +241,7 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         requireRefundApproval: draft.requireRefundApproval,
       });
       setBusinessDay({ startHour: result.businessDayStartHour, timeZone: result.defaultTimezone });
+      announceBusinessSettingsChanged();
       setSettings(result);
       setDraft(toBusinessDraft(result));
       toast.success(t("settings.ok.bizSaved"));
@@ -381,18 +384,6 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
             />
           </label>
         </div>
-        <div className="staff-modal__actions">
-          <button
-            className="button button--quiet"
-            disabled={!dirty || busy}
-            onClick={() => setDraft(toBusinessDraft(settings))}
-          >
-            {t("settings.discard")}
-          </button>
-          <button className="button" disabled={!dirty || busy} onClick={() => void save()}>
-            {busy ? t("settings.saving") : t("settings.saveChanges")}
-          </button>
-        </div>
       </section>
 
       <section className="staff-card">
@@ -417,6 +408,13 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         </div>
         <p className="staff-empty">{t("settings.platformManaged")}</p>
       </section>
+
+      <SaveBar
+        dirty={dirty}
+        busy={busy}
+        onSave={() => void save()}
+        onDiscard={() => setDraft(toBusinessDraft(settings))}
+      />
     </>
   );
 }
@@ -678,21 +676,13 @@ export function ReturnsTab({
             </div>
           </div>
         </div>
-        {readOnly ? null : (
-          <div className="staff-modal__actions">
-            <button
-              className="button button--quiet"
-              disabled={!dirty || busy}
-              onClick={() => setDraft(toReturnsDraft(settings))}
-            >
-              {t("settings.discard")}
-            </button>
-            <button className="button" disabled={!dirty || busy} onClick={() => void save()}>
-              {busy ? t("settings.saving") : t("settings.saveChanges")}
-            </button>
-          </div>
-        )}
       </section>
+      <SaveBar
+        dirty={dirty && !readOnly}
+        busy={busy}
+        onSave={() => void save()}
+        onDiscard={() => setDraft(toReturnsDraft(settings))}
+      />
     </>
   );
 }
@@ -869,6 +859,7 @@ function BranchesTab({ client }: { client: TenantCommerceClient }) {
           }}
           onSave={() => void save()}
           busy={busy}
+          draft={draft}
         >
           <div className="settings-grid">
             <label className="field">
@@ -1124,6 +1115,7 @@ function RegistersTab({ client }: { client: TenantCommerceClient }) {
           }}
           onSave={() => void save()}
           busy={busy}
+          draft={draft}
         >
           <div className="settings-grid">
             <label className="field">
@@ -1264,12 +1256,15 @@ function Modal({
   onClose,
   onSave,
   busy,
+  draft,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   onSave: () => void;
   busy: boolean;
+  /** What is being edited: Save appears once it differs from how it opened. */
+  draft: unknown;
 }) {
   const { t } = useI18n();
   const dialogRef = useModalA11y<HTMLDivElement>(onClose);
@@ -1286,9 +1281,11 @@ function Modal({
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button className="button" onClick={onSave} disabled={busy}>
-            {busy ? t("settings.saving") : t("settings.saveChanges")}
-          </button>
+          <WhenChanged value={draft}>
+            <button className="button" onClick={onSave} disabled={busy}>
+              {busy ? t("settings.saving") : t("settings.saveChanges")}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

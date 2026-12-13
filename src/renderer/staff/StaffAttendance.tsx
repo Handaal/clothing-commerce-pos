@@ -24,6 +24,7 @@ import { useI18n, type TVars } from "../shell/i18n";
 import { DateTimeField } from "../shell/DateTimeField";
 import { Icons } from "../shell/icons";
 import { RowMenu } from "../shell/RowMenu";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonTable } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -35,6 +36,8 @@ type T = (key: string, vars?: TVars) => string;
 const isoDate = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const todayISO = (): string => isoDate(new Date());
+/** Pay is agreed by the month, so the page opens on this month. */
+const monthStartISO = (): string => `${todayISO().slice(0, 8)}01`;
 const daysAgoISO = (n: number): string => {
   const d = new Date();
   d.setDate(d.getDate() - n);
@@ -80,6 +83,7 @@ type CompEdit = {
   base: string;
   overtime: string;
   normalHours: string;
+  employedFrom: string;
 };
 type SettingsEdit = {
   normalHours: string;
@@ -107,7 +111,7 @@ export function StaffAttendance({
   operator?: PosUser | null;
 }) {
   const { t, locale } = useI18n();
-  const [from, setFrom] = useState(daysAgoISO(30));
+  const [from, setFrom] = useState(monthStartISO());
   const [to, setTo] = useState(todayISO());
   const [payroll, setPayroll] = useState<PayrollReportResponse>({
     items: [],
@@ -298,6 +302,7 @@ export function StaffAttendance({
         overtimeRateMinor: overtime,
         normalHours,
         currency,
+        ...(compEdit.employedFrom ? { employedFrom: compEdit.employedFrom } : {}),
       });
       setCompEdit(null);
     }, t("staff.ok.compUpdated"));
@@ -366,7 +371,7 @@ export function StaffAttendance({
             r.workedHours.toFixed(2),
             r.workedDays ?? "",
             r.overtimeHours,
-            money(r.baseSalaryMinor, r.currency),
+            money(r.basePayMinor ?? r.baseSalaryMinor, r.currency),
             money(r.overtimeAmountMinor, r.currency),
             money(r.bonusMinor, r.currency),
             money(r.deductionMinor + r.leaveDeductionMinor, r.currency),
@@ -379,7 +384,7 @@ export function StaffAttendance({
             "",
             sum((r) => r.overtimeHours),
             money(
-              sum((r) => r.baseSalaryMinor),
+              sum((r) => r.basePayMinor ?? r.baseSalaryMinor),
               cur,
             ),
             money(
@@ -491,6 +496,7 @@ export function StaffAttendance({
               base: "",
               overtime: "0",
               normalHours: "0",
+              employedFrom: "",
             })
           }
           onChanged={() => {
@@ -542,7 +548,12 @@ export function StaffAttendance({
                       ) : null}
                     </td>
                     <td className="end">{r.workedDays ?? "—"}</td>
-                    <td className="end">{money(r.baseSalaryMinor)}</td>
+                    <td className="end">
+                      {money(r.basePayMinor ?? r.baseSalaryMinor)}
+                      {r.basePayMinor !== undefined && r.basePayMinor !== r.baseSalaryMinor ? (
+                        <small>{t("staff.ofMonthly", { amount: money(r.baseSalaryMinor) })}</small>
+                      ) : null}
+                    </td>
                     <td className="end good">
                       {r.overtimeAmountMinor > 0 ? `+${money(r.overtimeAmountMinor)}` : "—"}
                     </td>
@@ -602,6 +613,7 @@ export function StaffAttendance({
                                 base: minorToMajorInput(r.baseSalaryMinor),
                                 overtime: minorToMajorInput(r.overtimeRateMinor),
                                 normalHours: String(r.normalHours),
+                                employedFrom: r.employedFrom ?? "",
                               }),
                           },
                         ]}
@@ -812,6 +824,7 @@ export function StaffAttendance({
           onClose={() => setEntryEdit(null)}
           onSave={saveEntry}
           busy={busy}
+          draft={entryEdit.id ? entryEdit : undefined}
         >
           {!entryEdit.id ? (
             <label className="field">
@@ -847,6 +860,7 @@ export function StaffAttendance({
           onClose={() => setAdjEdit(null)}
           onSave={saveAdjustment}
           busy={busy}
+          draft={adjEdit}
         >
           <label className="field">
             {t("staff.type")}
@@ -893,6 +907,7 @@ export function StaffAttendance({
           onClose={() => setCompEdit(null)}
           onSave={saveCompensation}
           busy={busy}
+          draft={compEdit}
         >
           <label className="field">
             {t("staff.baseSalary", { sym })}
@@ -918,6 +933,15 @@ export function StaffAttendance({
               onChange={(e) => setCompEdit({ ...compEdit, normalHours: e.target.value })}
             />
           </label>
+          <label className="field">
+            {t("staff.paidFrom")}
+            <DatePicker
+              value={compEdit.employedFrom}
+              ariaLabel={t("staff.paidFrom")}
+              onChange={(employedFrom) => setCompEdit({ ...compEdit, employedFrom })}
+            />
+            <small className="muted">{t("staff.paidFromHint")}</small>
+          </label>
         </Modal>
       ) : null}
 
@@ -927,6 +951,7 @@ export function StaffAttendance({
           onClose={() => setSettingsEdit(null)}
           onSave={saveSettings}
           busy={busy}
+          draft={settingsEdit}
         >
           <label className="field">
             {t("staff.defaultNormalHours")}
@@ -976,12 +1001,15 @@ function Modal({
   onClose,
   onSave,
   busy,
+  draft,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
   onSave: () => void;
   busy: boolean;
+  /** What is being edited: Save appears once it differs from how it opened (undefined: always). */
+  draft: unknown;
 }) {
   const { t } = useI18n();
   const dialogRef = useModalA11y<HTMLDivElement>(onClose);
@@ -994,9 +1022,11 @@ function Modal({
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button className="button" onClick={onSave} disabled={busy}>
-            {t("staff.save")}
-          </button>
+          <WhenChanged value={draft}>
+            <button className="button" onClick={onSave} disabled={busy}>
+              {t("staff.save")}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

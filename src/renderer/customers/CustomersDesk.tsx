@@ -41,6 +41,8 @@ export function CustomersDesk({
   currency,
   identity = null,
   registerId = null,
+  initialCustomerId = null,
+  onOpenOrder,
 }: {
   client: TenantCommerceClient;
   currency: string;
@@ -48,6 +50,10 @@ export function CustomersDesk({
   registerId?: string | null;
   // Business/branch identity for reprinted receipts; null when POS context has not resolved yet.
   identity?: ReceiptIdentity | null;
+  // Reopens this customer when the operator comes back from one of their orders.
+  initialCustomerId?: string | null;
+  // Opens an order in the Orders desk; omitted when this operator may not see orders.
+  onOpenOrder?: (orderId: string, customerId: string) => void;
 }) {
   const { t, locale } = useI18n();
   const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
@@ -142,6 +148,13 @@ export function CustomersDesk({
     },
     [client],
   );
+
+  const openedInitialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialCustomerId || openedInitialRef.current === initialCustomerId) return;
+    openedInitialRef.current = initialCustomerId;
+    void openCustomer(initialCustomerId);
+  }, [initialCustomerId, openCustomer]);
 
   const loadMoreOrders = useCallback(async () => {
     if (!selectedId || !orders?.pageInfo.hasMore) return;
@@ -429,6 +442,7 @@ export function CustomersDesk({
               registerId={registerId}
               onLoadMore={() => void loadMoreOrders()}
               onOpenReceipt={setReceiptOrderId}
+              onOpenOrder={onOpenOrder}
               onRecorded={() => {
                 if (selectedId) void openCustomer(selectedId);
                 void loadList(query);
@@ -461,6 +475,7 @@ function CustomerDetail({
   registerId,
   onLoadMore,
   onOpenReceipt,
+  onOpenOrder,
   onRecorded,
 }: {
   client: TenantCommerceClient;
@@ -473,6 +488,7 @@ function CustomerDetail({
   registerId: string | null;
   onLoadMore: () => void;
   onOpenReceipt: (orderId: string) => void;
+  onOpenOrder?: (orderId: string, customerId: string) => void;
   onRecorded: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -575,9 +591,24 @@ function CustomerDetail({
               </thead>
               <tbody>
                 {items.map((order) => (
-                  <tr key={order.id}>
+                  <tr
+                    key={order.id}
+                    className={onOpenOrder ? "staff-table__row--link" : undefined}
+                    onClick={onOpenOrder ? () => onOpenOrder(order.id, customer.id) : undefined}
+                  >
                     <td>
-                      <strong>{order.orderNumber}</strong>
+                      {onOpenOrder ? (
+                        // Keyboard and screen-reader way in; its click bubbles to the row.
+                        <button
+                          type="button"
+                          className="staff-table__link"
+                          aria-label={t("customers.openOrder", { number: order.orderNumber })}
+                        >
+                          {order.orderNumber}
+                        </button>
+                      ) : (
+                        <strong>{order.orderNumber}</strong>
+                      )}
                     </td>
                     <td>
                       <ChannelPill channel={order.channel} />
@@ -591,7 +622,10 @@ function CustomerDetail({
                       <button
                         type="button"
                         className="row-action"
-                        onClick={() => onOpenReceipt(order.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenReceipt(order.id);
+                        }}
                       >
                         {t("customers.viewReceipt")}
                       </button>

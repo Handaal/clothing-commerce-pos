@@ -7,6 +7,7 @@ import { currencySymbol, formatMoney, minorToMajorInput, parseMajorToMinor } fro
 import { formatDate } from "../format";
 import { DatePicker } from "../shell/DatePicker";
 import { useI18n } from "../shell/i18n";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -407,6 +408,7 @@ export function VouchersDesk({
           onClose={() => setForm(null)}
           onSave={save}
           busy={busy}
+          draft={form.promotionId ? form : undefined}
           saveLabel={form.promotionId ? t("staff.save") : t("vouchers.create")}
         >
           <label className="field">
@@ -567,6 +569,7 @@ function Modal({
   onSave,
   busy,
   saveLabel,
+  draft,
   danger = false,
 }: {
   title: string;
@@ -575,6 +578,8 @@ function Modal({
   onSave: () => void;
   busy: boolean;
   saveLabel: string;
+  /** The record being edited: Save appears once it changed. Omit when creating or for an action. */
+  draft?: unknown;
   danger?: boolean;
 }) {
   const { t } = useI18n();
@@ -588,13 +593,15 @@ function Modal({
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button
-            className={danger ? "button button--danger" : "button"}
-            onClick={onSave}
-            disabled={busy}
-          >
-            {saveLabel}
-          </button>
+          <WhenChanged value={draft}>
+            <button
+              className={danger ? "button button--danger" : "button"}
+              onClick={onSave}
+              disabled={busy}
+            >
+              {saveLabel}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

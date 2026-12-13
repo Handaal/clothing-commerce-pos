@@ -63,11 +63,17 @@ function fakeClient() {
       pageInfo: { nextCursor: null, hasMore: false },
     })),
     listCategories: vi.fn(async () => ({ categories: [] })),
-    listProducts: vi.fn(async () => ({
-      items: Object.entries(statuses).map(([id, status]) => ({ id, name: id, status })),
+    listProductDetails: vi.fn(async () => ({
+      items: Object.entries(statuses).map(([id, status]) => ({
+        product: { id, name: id, status },
+        categoryIds: [],
+        variants: [],
+        options: [],
+        prices: [],
+      })),
       pageInfo: { nextCursor: null, hasMore: false },
     })),
-    getProduct: vi.fn(async (id: string) => ({ product: { id }, categoryIds: [] })),
+    listUnstockedVariants: vi.fn(async () => ({ items: [] })),
     listInventory: vi.fn(async () => ({
       items,
       pageInfo: { nextCursor: null, hasMore: false },

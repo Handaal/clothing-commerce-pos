@@ -15,11 +15,13 @@ import { AppPasswordPanel } from "../settings/AppPasswordPanel";
 import { useI18n } from "../shell/i18n";
 import { Icons } from "../shell/icons";
 import { RowMenu } from "../shell/RowMenu";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SECTIONS } from "../shell/sections";
 import { useToast } from "../shell/Toast";
 import { useModalA11y } from "../shell/useModalA11y";
 import { ConfirmDialog } from "../website/ConfirmDialog";
+import { AddSignInModal } from "./AddSignInModal";
 import { AddStaffModal } from "./AddStaffModal";
 import { MANAGER_ONLY_SECTIONS, cashierSections, isOwner, loadAllStaff } from "./owners";
 import { pickPosRole } from "./posRole";
@@ -83,6 +85,7 @@ export function TeamPanel({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [signInFor, setSignInFor] = useState<StaffSummary | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [passwordFor, setPasswordFor] = useState<PosLoginSummary | null>(null);
   const [showDeactivated, setShowDeactivated] = useState(false);
@@ -103,7 +106,9 @@ export function TeamPanel({
       setLogins(loginList.items);
       setRoles(roleList.items);
       setError(null);
-      void rosterBridge?.replaceRosterCache(toRosterCache(loginList.items)).catch(() => undefined);
+      void rosterBridge
+        ?.replaceRosterCache(toRosterCache(loginList.items, people))
+        .catch(() => undefined);
     } catch {
       setError(t("posUsers.loadError"));
     } finally {
@@ -131,6 +136,8 @@ export function TeamPanel({
         if (caught.code === "LAST_OWNER") return t("posUsers.lastOwner");
         if (caught.code === "STAFF_NOT_DEACTIVATED") return t("team.notDeactivated");
         if (caught.code === "STAFF_PRIVILEGE_ESCALATION") return t("posUsers.escalationDenied");
+        if (caught.code === "POS_LOGIN_EXISTS") return t("team.hasSignIn");
+        if (caught.code === "POS_USERNAME_TAKEN") return t("login.usernameTaken");
         if (caught.status === 400) return t("posUsers.invalidPin");
         if (caught.status === 403) return t("posUsers.escalationDenied");
         if (caught.status === 409) return t("posUsers.conflict");
@@ -380,6 +387,13 @@ export function TeamPanel({
                             icon: <Icons.edit />,
                             onSelect: () => openEdit(member),
                           },
+                          login === null && {
+                            key: "sign-in",
+                            label: t("team.addSignIn"),
+                            icon: <Icons.staff />,
+                            testId: `team-add-sign-in-${member.membershipId}`,
+                            onSelect: () => setSignInFor(member),
+                          },
                           !salaried.has(member.membershipId) && {
                             key: "salary",
                             label: t("staff.setSalary"),
@@ -534,9 +548,11 @@ export function TeamPanel({
               >
                 {t("common.cancel")}
               </button>
-              <button type="submit" className="button" disabled={busy || edit.name.trim() === ""}>
-                {t("common.save")}
-              </button>
+              <WhenChanged value={edit}>
+                <button type="submit" className="button" disabled={busy || edit.name.trim() === ""}>
+                  {t("common.save")}
+                </button>
+              </WhenChanged>
             </div>
           </form>
         </Dialog>
@@ -560,6 +576,21 @@ export function TeamPanel({
           onConfirm={() =>
             pending.kind === "delete" ? remove(pending.member) : deactivate(pending.member)
           }
+        />
+      ) : null}
+
+      {signInFor ? (
+        <AddSignInModal
+          client={client}
+          member={signInFor}
+          name={nameOf(signInFor)}
+          errorText={errorText}
+          onClose={() => setSignInFor(null)}
+          onDone={() => {
+            toast.success(t("team.signInAdded", { name: nameOf(signInFor) }));
+            setSignInFor(null);
+            void changed();
+          }}
         />
       ) : null}
 

@@ -48,9 +48,12 @@ function Stat(props: { label: string; value: string; hint?: string; accent?: boo
 export function InsightsReport({
   data,
   payroll,
+  expensesMinor = null,
 }: {
   data: ReportInsightsResponse;
   payroll: PayrollReportResponse | null;
+  /** Rent, electricity…; null when this account may not read them. */
+  expensesMinor?: number | null;
 }) {
   const { t, locale } = useI18n();
   const currency = data.sales[0]?.currency ?? BUSINESS_CURRENCY;
@@ -59,7 +62,9 @@ export function InsightsReport({
   const net = sales?.netSalesMinor ?? 0;
   const orders = sales?.orderCount ?? 0;
   const units = sales?.unitsSold ?? 0;
-  const profit = sales?.estimatedGrossProfitMinor ?? 0;
+  // Goods that came back are not sales, and their profit is gone with them.
+  const returned = sales?.returnedValueMinor ?? 0;
+  const profit = (sales?.estimatedGrossProfitMinor ?? 0) - (sales?.returnedProfitMinor ?? 0);
   const costedNet = sales?.netSalesWithCostMinor ?? 0;
   const payrollCost = payroll?.totals.netPayMinor ?? null;
 
@@ -106,11 +111,20 @@ export function InsightsReport({
           <h2>{t("insights.moneyIn")}</h2>
           <p className="muted">{t("insights.moneyInHint")}</p>
         </div>
-        {orders === 0 ? (
+        {orders === 0 && returned === 0 ? (
           <p className="staff-empty">{t("reports.noSalesPeriod")}</p>
         ) : (
           <div className="staff-stats">
-            <Stat accent label={t("insights.netSales")} value={money(net)} />
+            <Stat
+              accent
+              label={t(returned > 0 ? "insights.netAfterReturns" : "insights.netSales")}
+              value={money(net - returned)}
+              hint={
+                returned > 0
+                  ? t("insights.returnsTaken", { sales: money(net), returns: money(returned) })
+                  : undefined
+              }
+            />
             <Stat label={t("insights.orders")} value={num(orders, locale)} />
             <Stat label={t("insights.itemsSold")} value={num(units, locale)} />
             <Stat
@@ -150,11 +164,19 @@ export function InsightsReport({
           {payrollCost !== null ? (
             <Stat label={t("insights.payroll")} value={money(payrollCost)} />
           ) : null}
+          {expensesMinor !== null ? (
+            <Stat
+              label={t("insights.expenses")}
+              value={money(expensesMinor)}
+              hint={expensesMinor === 0 ? t("insights.expensesNone") : undefined}
+            />
+          ) : null}
           {payrollCost !== null && costedNet > 0 ? (
             <Stat
-              label={t("insights.afterPayroll")}
-              value={money(profit - payrollCost)}
-              hint={t("insights.afterPayrollHint")}
+              accent
+              label={t(expensesMinor === null ? "insights.afterPayroll" : "insights.kept")}
+              value={money(profit - payrollCost - (expensesMinor ?? 0))}
+              hint={t(expensesMinor === null ? "insights.afterPayrollHint" : "insights.keptHint")}
             />
           ) : null}
         </div>

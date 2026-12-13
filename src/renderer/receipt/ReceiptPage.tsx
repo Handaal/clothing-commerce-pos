@@ -10,6 +10,7 @@ import { DEFAULT_PRINTER_CONFIG, type PrinterConfig } from "../../shared/printin
 import { classifyCommerceError } from "../commerce/errors";
 import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import type { ReceiptBlock } from "./compose";
@@ -211,14 +212,6 @@ export function ReceiptPage({
           <button className="button button--quiet" onClick={() => void printSample()}>
             {t("receiptPage.printSample")}
           </button>
-          <button
-            className="button"
-            data-testid="receipt-save"
-            disabled={busy || (!designDirty && !printerDirty)}
-            onClick={() => void save()}
-          >
-            {t(busy ? "settings.saving" : "settings.saveChanges")}
-          </button>
         </div>
       </div>
 
@@ -344,6 +337,17 @@ export function ReceiptPage({
           }
         />
       ) : null}
+
+      <SaveBar
+        dirty={designDirty || printerDirty}
+        busy={busy}
+        testId="receipt-save"
+        onSave={() => void save()}
+        onDiscard={() => {
+          setDraft(saved);
+          setPrinter(savedPrinter);
+        }}
+      />
     </div>
   );
 }

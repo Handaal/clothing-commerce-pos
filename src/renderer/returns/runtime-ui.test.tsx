@@ -58,7 +58,7 @@ describe.skipIf(!url)("return screen with real API", () => {
         bridge={new ReturnService(new ReturnStore((local = makeHarness()).database), url!)}
       />,
     );
-    await screen.findByText("Connected · Returns available");
+    await screen.findByText("Connected");
     // Recent sales load by themselves once connected.
     const orderButton = await screen.findByText(new RegExp(`^Order ${sale.order.orderNumber} ·`));
     await waitFor(() =>
@@ -87,7 +87,7 @@ describe.skipIf(!url)("return screen with real API", () => {
     await screen.findByText(/Refund:.*25\.00.*to hand back/);
     // The create operation stays pending until its post-acknowledgement order/eligibility refresh
     // settles, which disables the settlement controls. Wait for that to clear before recording cash.
-    const referenceInput = screen.getByLabelText("Settlement reference") as HTMLInputElement;
+    const referenceInput = screen.getByLabelText("Note for this refund") as HTMLInputElement;
     await waitFor(() => expect(referenceInput.disabled).toBe(false));
     fireEvent.change(referenceInput, { target: { value: "Disposable UI cash attestation" } });
     fireEvent.click(screen.getByLabelText("I have handed back the displayed cash amount."));

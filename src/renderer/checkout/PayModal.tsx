@@ -153,6 +153,8 @@ export function PayModal({
   // phone); picking a suggestion fills both fields and clears the query so the list collapses.
   const [customerQuery, setCustomerQuery] = useState("");
   const [suggestions, setSuggestions] = useState<readonly CustomerMatch[]>([]);
+  // Set when the cashier tried to finish with half a customer: they complete it or drop it on purpose.
+  const [customerWarned, setCustomerWarned] = useState(false);
   const { t, locale } = useI18n();
   const symbol = currencySymbol(currency, locale);
 
@@ -270,6 +272,8 @@ export function PayModal({
   const depositValid =
     !installment || (depositMinor !== null && depositMinor > 0 && depositMinor < netMinor);
   const customerRequired = installment;
+  // Something was typed for a customer but it cannot be saved yet (no name, or not a full number).
+  const customerAtRisk = !disableFreeformCustomer && !installment && customerPartial;
   const canConfirm =
     remaining === 0 &&
     amountsValid &&
@@ -283,7 +287,26 @@ export function PayModal({
     setRows((current) => current.map((row, i) => (i === index ? { ...row, method } : row)));
   }
   function setAmount(index: number, amount: string) {
-    setRows((current) => current.map((row, i) => (i === index ? { ...row, amount } : row)));
+    setRows((current) => balanced(current, index, amount));
+  }
+  /**
+   * In a full payment the amounts have to add up, so typing one fills in the rest: with two methods the
+   * other one, with more the first. An amount that leaves nothing for it is kept as typed.
+   */
+  function balanced(current: readonly Row[], index: number, amount: string): Row[] {
+    const next = current.map((row, i) => (i === index ? { ...row, amount } : row));
+    if (installment || next.length < 2) return next;
+    const other = next.length === 2 ? 1 - index : 0;
+    if (other === index) return next;
+    const typed = next.reduce<number | null>((total, row, i) => {
+      if (i === other) return total;
+      const value = row.amount.trim() === "" ? 0 : parseMajorToMinor(row.amount);
+      return total === null || value === null ? null : total + value;
+    }, 0);
+    if (typed === null || typed >= netMinor) return next;
+    return next.map((row, i) =>
+      i === other ? { ...row, amount: minorToMajorInput(netMinor - typed) } : row,
+    );
   }
   function addRow() {
     const next = availableToAdd[0];
@@ -294,7 +317,12 @@ export function PayModal({
     setRows((current) => [...current, { method: next, amount: seed }]);
   }
   function removeRow(index: number) {
-    setRows((current) => current.filter((_, i) => i !== index));
+    setRows((current) => {
+      const next = current.filter((_, i) => i !== index);
+      return !installment && next.length === 1
+        ? [{ ...next[0], amount: minorToMajorInput(netMinor) }]
+        : next;
+    });
   }
   // Switching collapses back to a single cash tender: empty for a part payment (the cashier types what
   // the customer pays now), reseeded to the net total for a full one.
@@ -305,8 +333,12 @@ export function PayModal({
     setRows([{ method: "cash", amount: next ? "" : minorToMajorInput(netMinor) }]);
   }
 
-  function confirm() {
+  function confirm(withoutCustomer = false) {
     if (!canConfirm) return;
+    if (customerAtRisk && !withoutCustomer) {
+      setCustomerWarned(true);
+      return;
+    }
     const tenders: SaleTender[] = rows.map((row, index) => ({
       method: row.method,
       amountMinor: amounts[index] as number,
@@ -633,6 +665,19 @@ export function PayModal({
           ) : null}
         </div>
 
+        {customerWarned && customerAtRisk ? (
+          <div className="notice notice--warning" role="alert">
+            <span>{t(lookingUp ? "pay.customerStillChecking" : "pay.customerNotSaved")}</span>
+            <button
+              type="button"
+              className="button button--quiet"
+              disabled={!canConfirm}
+              onClick={() => confirm(true)}
+            >
+              {t("pay.sellWithoutCustomer")}
+            </button>
+          </div>
+        ) : null}
         <div className="pay-actions">
           <button
             type="button"
@@ -646,7 +691,7 @@ export function PayModal({
             type="button"
             className="button button--complete"
             disabled={!canConfirm}
-            onClick={confirm}
+            onClick={() => confirm()}
           >
             {submitting ? t("pay.completing") : t("pay.complete")}
           </button>

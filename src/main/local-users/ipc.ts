@@ -58,11 +58,12 @@ export function parseRosterCache(value: unknown): PosRosterCacheEntry[] {
   return value.map((item) => {
     if (!item || typeof item !== "object") throw new TypeError("Roster entry is invalid.");
     const entry = item as Record<string, unknown>;
-    // Only the four display fields are read; anything else on the object (e.g. a stray `pin`) is ignored.
+    // Only the display fields are read; anything else on the object (e.g. a stray `pin`) is ignored.
     return {
       username: requireString(entry.username, "username", 32),
       name: requireString(entry.name, "name", 120),
       role: entry.role === "admin" ? "admin" : "cashier",
+      ...(entry.owner === true ? { owner: true } : {}),
       active: entry.active === true,
     };
   });

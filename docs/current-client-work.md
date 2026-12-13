@@ -1,7 +1,7 @@
-# Current POS work — December 9, 2026
+# Current POS work — December 14, 2026
 
-Local baseline: SDK `0.70.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
-emergency offline cash sales. Later working-tree changes are not asserted to be merged/released.
+Baseline: SDK `0.79.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+emergency offline cash sales. Nothing is released.
 [README](../README.md) covers configuration and durable sale recovery.
 
 ## Cash drawer count per shift (SDK 0.69; per cashier and business day since 0.70)
@@ -126,3 +126,25 @@ In `checkout/PayModal.tsx` the cashier picks Pay in full or Installments; with i
 now is typed once and cash received is only needed to give change. Website orders show a To confirm queue
 first. `shell/tooltips.ts` draws every `title` hint in the app's colours, and `shell/useLiveRefresh.ts`
 keeps open order and stock lists current. Not verified on a real thermal printer.
+
+## Role audit fixes (SDK 0.79.0, December 14)
+
+The server side and the reasons are in the API's `docs/platform/recent-work.md`. On the till:
+
+| Area                  | Where                                                               | What changed                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scanning and the cart | `App.tsx`, `pos/CatalogBrowser.tsx`, `cart/HoldCartDialog.tsx`      | An unknown code clears the box; held carts have a name; the window remembers its size (`main/window-state.ts`)                                                             |
+| Paying                | `checkout/PayModal.tsx`                                             | Change to give back is the biggest number; a customer still being looked up is never dropped; a lost answer says "We're not sure this sale was saved" and is safe to retry |
+| Approvals             | `pos/ApprovalDialog.tsx`                                            | Pick a manager and type their PIN. The password stays as a second option. A changed cart needs a new approval                                                              |
+| Returns               | `returns/ReturnDesk.tsx`, `returns/refund-parts.ts`                 | Cashiers with approval, website orders, instalment sales, one refund per way of paying                                                                                     |
+| Past sales            | `orders/PastSales.tsx`                                              | Find a sale and print its receipt again                                                                                                                                    |
+| Drawer                | `cash-drawer/CashDrawerGate.tsx`, `cash-drawer/sync.ts`             | Cash out is limited to the drawer, can be undone, and is not lost when the window closes                                                                                   |
+| Stock                 | `inventory/ReceiveDeliveryModal.tsx`, `inventory/VariantSearch.tsx` | Receive a whole delivery; products with no stock yet are listed; corrections need a reason; colour when adding a product                                                   |
+| Website orders        | `website/OnlineOrdersPanel.tsx`, `website/ShipmentPanel.tsx`        | Came back undelivered, courier and tracking number, the offer saving in the totals                                                                                         |
+| Reports and activity  | `reports/ExpensesReport.tsx`, `activity/ShopActivity.tsx`           | Grouped tabs, sales after refunds, expenses, and the whole shop's activity beside this till's log                                                                          |
+| Staff                 | `staff/AddSignInModal.tsx`, `staff/StaffAttendance.tsx`             | Give a till sign-in to someone added without one; pay by day                                                                                                               |
+| Saving                | `shell/SaveBar.tsx`                                                 | Save appears only after a change. New forms use `SaveBar`, or `WhenChanged` in a dialog                                                                                    |
+
+The catalogue now loads product details in pages (`listProductDetails`) instead of one request per product.
+
+Not tried by hand: a real receipt or label printer, and these screens with the till offline.

@@ -267,7 +267,7 @@ describe("connected return cashier", () => {
       (screen.getByText("Record cash refund", { selector: "button" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    fireEvent.change(screen.getByLabelText("Settlement reference"), {
+    fireEvent.change(screen.getByLabelText("Note for this refund"), {
       target: { value: "Till log 42" },
     });
     fireEvent.click(screen.getByLabelText("I have handed back the displayed cash amount."));
@@ -322,6 +322,45 @@ describe("connected return cashier", () => {
     await screen.findByText(/Electronic refunds await provider processing/);
     expect(screen.queryByText("Record cash refund")).toBeNull();
   });
+  it("shows and settles a refund split across the payments the customer used", async () => {
+    const part = { ...result.refund, amountMinor: 1000 };
+    const split: ReturnDetailResponse = {
+      ...result,
+      refunds: [part, { ...part, id: "refund-two", method: "instapay", amountMinor: 1500 }],
+    };
+    const { settleRefund } = fixture(
+      {
+        ...eligibility,
+        payments: [
+          { paymentId: "p1", method: "cash", paidMinor: 1000, refundableMinor: 1000 },
+          { paymentId: "p2", method: "instapay", paidMinor: 4000, refundableMinor: 4000 },
+        ],
+      },
+      split,
+    );
+    await selectLine();
+    await review();
+    const parts = () =>
+      [...screen.getByLabelText("How the refund goes back").querySelectorAll("li")].map(
+        (item) => item.textContent,
+      );
+    expect(parts()).toEqual([
+      expect.stringMatching(/cash.*10\.00/),
+      expect.stringMatching(/InstaPay.*15\.00/),
+    ]);
+    fireEvent.click(screen.getByText("Confirm return"));
+    await screen.findByText(/Method: cash \+ InstaPay/);
+    expect(parts()).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("I have given back each amount shown."));
+    fireEvent.click(screen.getByText("Record refund", { selector: "button" }));
+    await waitFor(() => expect(settleRefund).toHaveBeenCalledTimes(1));
+  });
+  it("says so before confirming when the items are worth more than was paid", async () => {
+    fixture({ ...eligibility, maxRefundableMinor: 1000 });
+    await selectLine();
+    await review();
+    expect(screen.getByText(/worth more than the customer has paid/)).toBeTruthy();
+  });
   it("disables submission on disconnect and sends nothing", async () => {
     const { createReturn } = fixture();
     await selectLine();
@@ -341,15 +380,13 @@ describe("connected return cashier", () => {
     await selectLine();
     await review();
     fireEvent.click(screen.getByText("Confirm return"));
-    await screen.findByText("Recover saved return/refund");
+    await screen.findByText("Check again");
     expect((screen.getByText("Edit return") as HTMLButtonElement).disabled).toBe(true);
     fireEvent(window, new Event("online"));
     await waitFor(() =>
-      expect((screen.getByText("Recover saved return/refund") as HTMLButtonElement).disabled).toBe(
-        false,
-      ),
+      expect((screen.getByText("Check again") as HTMLButtonElement).disabled).toBe(false),
     );
-    fireEvent.click(screen.getByText("Recover saved return/refund"));
+    fireEvent.click(screen.getByText("Check again"));
     await screen.findByText(/Refund:.*to hand back/);
     expect(create.mock.calls[0][0]).toEqual(create.mock.calls[1][0]);
   });

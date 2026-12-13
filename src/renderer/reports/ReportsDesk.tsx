@@ -36,6 +36,7 @@ import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { CashDrawerReport } from "./CashDrawerReport";
 import { DailySalesReport } from "./DailySalesReport";
+import { ExpensesReport } from "./ExpensesReport";
 import { InsightsReport } from "./InsightsReport";
 import { OfflineLocalReport } from "./OfflineLocalReport";
 import { ProductLifecycleReport } from "./ProductLifecycleReport";
@@ -54,27 +55,37 @@ type Tab =
   | "returns"
   | "promotions"
   | "suppliers"
-  | "workforce";
+  | "workforce"
+  | "expenses";
 
-const TABS: readonly { id: Tab; labelKey: string }[] = [
-  { id: "insights", labelKey: "reports.tab.insights" },
-  { id: "daily", labelKey: "reports.tab.daily" },
-  { id: "drawer", labelKey: "reports.tab.drawer" },
-  { id: "summary", labelKey: "reports.tab.summary" },
-  { id: "sales", labelKey: "reports.tab.sales" },
-  { id: "products", labelKey: "reports.tab.products" },
-  { id: "profitability", labelKey: "reports.tab.profitability" },
-  { id: "inventory", labelKey: "reports.tab.inventory" },
-  { id: "lifecycle", labelKey: "reports.tab.lifecycle" },
-  { id: "returns", labelKey: "reports.tab.returns" },
-  { id: "promotions", labelKey: "reports.tab.promotions" },
-  { id: "suppliers", labelKey: "reports.tab.suppliers" },
-  { id: "workforce", labelKey: "reports.tab.workforce" },
+type Group = "overview" | "sales" | "stock" | "money";
+const GROUPS: readonly Group[] = ["overview", "sales", "stock", "money"];
+
+const TABS: readonly { id: Tab; labelKey: string; group: Group }[] = [
+  { id: "insights", labelKey: "reports.tab.insights", group: "overview" },
+  { id: "daily", labelKey: "reports.tab.daily", group: "overview" },
+  { id: "drawer", labelKey: "reports.tab.drawer", group: "money" },
+  { id: "summary", labelKey: "reports.tab.summary", group: "overview" },
+  { id: "sales", labelKey: "reports.tab.sales", group: "sales" },
+  { id: "products", labelKey: "reports.tab.products", group: "sales" },
+  { id: "profitability", labelKey: "reports.tab.profitability", group: "money" },
+  { id: "inventory", labelKey: "reports.tab.inventory", group: "stock" },
+  { id: "lifecycle", labelKey: "reports.tab.lifecycle", group: "stock" },
+  { id: "returns", labelKey: "reports.tab.returns", group: "sales" },
+  { id: "promotions", labelKey: "reports.tab.promotions", group: "sales" },
+  { id: "suppliers", labelKey: "reports.tab.suppliers", group: "stock" },
+  { id: "workforce", labelKey: "reports.tab.workforce", group: "money" },
+  { id: "expenses", labelKey: "reports.tab.expenses", group: "money" },
 ];
 
 // One loaded report. The union keeps each response strongly typed while a single loader drives the view.
 type Payload =
-  | { kind: "insights"; data: ReportInsightsResponse; payroll: PayrollReportResponse | null }
+  | {
+      kind: "insights";
+      data: ReportInsightsResponse;
+      payroll: PayrollReportResponse | null;
+      expensesMinor: number | null;
+    }
   | { kind: "daily"; data: DailySalesReportResponse }
   | { kind: "drawer"; data: CashShiftReportResponse }
   | { kind: "summary"; data: ReportSummaryResponse }
@@ -84,6 +95,7 @@ type Payload =
   | { kind: "inventory"; data: InventoryReportResponse }
   // The lifecycle tab loads its own data (list, then one item), so it carries none here.
   | { kind: "lifecycle" }
+  | { kind: "expenses" }
   | { kind: "returns"; data: ReturnsReportResponse }
   | { kind: "promotions"; data: PromotionsReportResponse }
   | { kind: "suppliers"; data: SuppliersReportResponse }
@@ -199,11 +211,17 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
       switch (tab) {
         case "insights": {
           // Payroll is a separate permission; the overview still loads without it.
-          const [insights, payroll] = await Promise.all([
+          const [insights, payroll, expenses] = await Promise.all([
             client.getInsightsReport({ startDate, endDate }),
             client.getPayrollReport({ from: startDate, to: endDate }).catch(() => null),
+            client.listExpenses({ startDate, endDate }).catch(() => null),
           ]);
-          return { kind: "insights", data: insights, payroll };
+          return {
+            kind: "insights",
+            data: insights,
+            payroll,
+            expensesMinor: expenses?.totalMinor ?? null,
+          };
         }
         case "daily":
           return {
@@ -261,6 +279,8 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
           };
         case "lifecycle":
           return { kind: "lifecycle" };
+        case "expenses":
+          return { kind: "expenses" };
         case "returns":
           return {
             kind: "returns",
@@ -343,6 +363,7 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
     }
   }, [payload, fetchPage]);
 
+  const group = TABS.find((item) => item.id === tab)!.group;
   const exportDataset = EXPORT_DATASET[tab] ?? null;
   const runExport = useCallback(async () => {
     if (!exportDataset) return;
@@ -427,7 +448,19 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
       </header>
 
       <nav className="report-tabs" aria-label={t("reports.reportType")}>
-        {TABS.map((item) => (
+        {GROUPS.map((id) => (
+          <button
+            key={id}
+            className={`report-tab${group === id ? " report-tab--active" : ""}`}
+            aria-pressed={group === id}
+            onClick={() => setTab(TABS.find((item) => item.group === id)!.id)}
+          >
+            {t(`reports.group.${id}`)}
+          </button>
+        ))}
+      </nav>
+      <nav className="report-tabs report-tabs--sub" aria-label={t(`reports.group.${group}`)}>
+        {TABS.filter((item) => item.group === group).map((item) => (
           <button
             key={item.id}
             className={`report-tab${tab === item.id ? " report-tab--active" : ""}`}
@@ -467,6 +500,8 @@ export function ReportsDesk({ client }: { client: TenantCommerceClient }) {
         <div ref={bodyRef} className="report-export-root">
           {payload.kind === "lifecycle" ? (
             <ProductLifecycleReport client={client} />
+          ) : payload.kind === "expenses" ? (
+            <ExpensesReport client={client} startDate={startDate} endDate={endDate} />
           ) : (
             <ReportBody payload={payload} salesView={salesView} />
           )}
@@ -617,7 +652,13 @@ function ViewSelectors(props: {
 function ReportBody({ payload, salesView }: { payload: Payload; salesView: SalesView }) {
   switch (payload.kind) {
     case "insights":
-      return <InsightsReport data={payload.data} payroll={payload.payroll} />;
+      return (
+        <InsightsReport
+          data={payload.data}
+          payroll={payload.payroll}
+          expensesMinor={payload.expensesMinor}
+        />
+      );
     case "daily":
       return <DailySalesReport data={payload.data} />;
     case "drawer":
@@ -646,6 +687,7 @@ function ReportBody({ payload, salesView }: { payload: Payload; salesView: Sales
     case "workforce":
       return <WorkforceReport data={payload.data} />;
     case "lifecycle":
+    case "expenses":
       return null;
   }
 }

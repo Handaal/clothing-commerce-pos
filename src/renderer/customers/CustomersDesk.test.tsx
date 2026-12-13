@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
+import { ToastProvider } from "../shell/Toast";
 import { rowMenuItem } from "../shell/rowMenuTesting";
 import { CustomersDesk } from "./CustomersDesk";
 
@@ -101,6 +102,48 @@ function makeClient() {
     deleteCustomerReminder: vi.fn().mockResolvedValue({ id: reminder.id }),
   };
 }
+
+describe("CustomersDesk purchase history", () => {
+  it("opens the order from its row, while the receipt button stays on the customer", async () => {
+    const orderId = "55555555-5555-4555-8555-555555555555";
+    const client = {
+      ...makeClient(),
+      listCustomerOrders: vi.fn().mockResolvedValue({
+        items: [
+          {
+            id: orderId,
+            orderNumber: "123",
+            channel: "pos",
+            status: "placed",
+            currency: "EGP",
+            totalMinor: 180_000,
+            placedAt: now,
+          },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+      getOrder: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    };
+    const onOpenOrder = vi.fn();
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <CustomersDesk
+            client={client as unknown as TenantCommerceClient}
+            currency="EGP"
+            initialCustomerId={sherif}
+            onOpenOrder={onOpenOrder}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "View receipt" }));
+    expect(onOpenOrder).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open order 123" }));
+    expect(onOpenOrder).toHaveBeenCalledTimes(1);
+    expect(onOpenOrder).toHaveBeenCalledWith(orderId, sherif);
+  });
+});
 
 function renderDesk(client: ReturnType<typeof makeClient>) {
   render(

@@ -16,8 +16,11 @@ import { logActivity } from "../activity/log";
 import { useExportSource } from "../export/ExportContext";
 import { classifyCommerceError } from "../commerce/errors";
 import { formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
+import { VariantSearch } from "../inventory/VariantSearch";
+import { loadVariantChoices, type VariantChoice } from "../inventory/variant-choices";
 import { DatePicker } from "../shell/DatePicker";
 import { useI18n } from "../shell/i18n";
+import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -38,7 +41,7 @@ type SupplierDraft = {
   notes: string;
   status: SupplierStatus;
 };
-type PurchaseLine = { variantId: string; quantity: string; unitCost: string };
+type PurchaseLine = { choice: VariantChoice; quantity: string; unitCost: string };
 type PurchaseDraft = {
   supplierId: string;
   supplierName: string;
@@ -56,7 +59,6 @@ type ReminderDraft = {
   notify: boolean;
   note: string;
 };
-type VariantOption = { variantId: string; productName: string; sku: string };
 
 function emptySupplierDraft(mode: "create" | "edit"): SupplierDraft {
   return {
@@ -111,7 +113,7 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
   const [supplierDraft, setSupplierDraft] = useState<SupplierDraft | null>(null);
   const [purchase, setPurchase] = useState<PurchaseDraft | null>(null);
   const [locations, setLocations] = useState<readonly InventoryLocation[]>([]);
-  const [variantOptions, setVariantOptions] = useState<readonly VariantOption[]>([]);
+  const [variantOptions, setVariantOptions] = useState<readonly VariantChoice[]>([]);
   const [variantsLoading, setVariantsLoading] = useState(false);
   const [payFor, setPayFor] = useState<SupplierSummary | null>(null);
   const [payAmount, setPayAmount] = useState("");
@@ -246,7 +248,7 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
         reference: "",
         paid: "",
         notes: "",
-        lines: [{ variantId: "", quantity: "", unitCost: "" }],
+        lines: [],
       });
     });
   useEffect(() => {
@@ -258,19 +260,8 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
     }
     let active = true;
     setVariantsLoading(true);
-    void client
-      .listInventory({ inventoryLocationId: locationId, limit: 200 })
-      .then(
-        (response) =>
-          active &&
-          setVariantOptions(
-            response.items.map((item) => ({
-              variantId: item.variantId,
-              productName: item.productName,
-              sku: item.sku,
-            })),
-          ),
-      )
+    void loadVariantChoices(client, locationId)
+      .then((choices) => active && setVariantOptions(choices))
       .catch((caught) => active && toast.error(classifyCommerceError(caught).message))
       .finally(() => active && setVariantsLoading(false));
     return () => {
@@ -292,19 +283,16 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
     const draft = purchase;
     if (!draft) return;
     const lines = draft.lines.map((line) => ({
-      variantId: line.variantId,
+      variantId: line.choice.variantId,
       quantity: Number(line.quantity),
       unitCostMinor: parseMajorToMinor(line.unitCost),
     }));
     if (
+      lines.length === 0 ||
       lines.some(
         (line) =>
-          line.variantId === "" ||
-          !Number.isInteger(line.quantity) ||
-          line.quantity <= 0 ||
-          line.unitCostMinor === null,
-      ) ||
-      new Set(lines.map((line) => line.variantId)).size !== lines.length
+          !Number.isInteger(line.quantity) || line.quantity <= 0 || line.unitCostMinor === null,
+      )
     )
       return toast.error(t("suppliers.err.lines"));
     const paidMinor = draft.paid.trim() === "" ? undefined : parseMajorToMinor(draft.paid);
@@ -628,7 +616,9 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
                     <strong>{supplier.name}</strong>
                     <span className="muted">
                       {supplier.code ? `${supplier.code} · ` : ""}
-                      {supplier.status}
+                      {supplier.status === "active"
+                        ? t("suppliers.active")
+                        : t("suppliers.inactive")}
                     </span>
                     {due && due.outstandingMinor > 0 ? (
                       <span className="supplier-badge supplier-badge--due">
@@ -796,6 +786,7 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
           onSave={saveSupplier}
           busy={busy}
           saveLabel={t("staff.save")}
+          draft={supplierDraft}
         >
           <label className="field">
             {t("orders.name")}
@@ -929,83 +920,89 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
               />
             </label>
           </div>
-          <div className="suppliers-lines">
-            {purchase.lines.map((line, index) => (
-              <div className="suppliers-line suppliers-line--money" key={index}>
-                <Select
-                  ariaLabel={t("orders.product")}
-                  placeholder={
-                    variantsLoading ? t("suppliers.loadingProducts") : t("suppliers.chooseProduct")
-                  }
-                  value={line.variantId}
-                  disabled={variantsLoading}
-                  onChange={(value) =>
-                    setPurchase({
-                      ...purchase,
-                      lines: purchase.lines.map((existing, cursor) =>
-                        cursor === index ? { ...existing, variantId: value } : existing,
-                      ),
-                    })
-                  }
-                  options={variantOptions.map((option) => ({
-                    value: option.variantId,
-                    label: `${option.productName} · ${option.sku}`,
-                  }))}
-                />
-                <input
-                  className="suppliers-line__qty"
-                  inputMode="numeric"
-                  placeholder={t("suppliers.qtyShort")}
-                  value={line.quantity}
-                  onChange={(event) =>
-                    setPurchase({
-                      ...purchase,
-                      lines: purchase.lines.map((existing, cursor) =>
-                        cursor === index ? { ...existing, quantity: event.target.value } : existing,
-                      ),
-                    })
-                  }
-                />
-                <input
-                  className="suppliers-line__cost"
-                  inputMode="decimal"
-                  placeholder={t("suppliers.unitCost")}
-                  value={line.unitCost}
-                  onChange={(event) =>
-                    setPurchase({
-                      ...purchase,
-                      lines: purchase.lines.map((existing, cursor) =>
-                        cursor === index ? { ...existing, unitCost: event.target.value } : existing,
-                      ),
-                    })
-                  }
-                />
-                <button
-                  className="link"
-                  disabled={purchase.lines.length === 1}
-                  onClick={() =>
-                    setPurchase({
-                      ...purchase,
-                      lines: purchase.lines.filter((_, cursor) => cursor !== index),
-                    })
-                  }
-                >
-                  {t("cashier.remove")}
-                </button>
-              </div>
-            ))}
-          </div>
-          <button
-            className="button button--quiet"
-            onClick={() =>
+          <VariantSearch
+            choices={variantOptions}
+            loading={variantsLoading}
+            onPick={(choice) =>
               setPurchase({
                 ...purchase,
-                lines: [...purchase.lines, { variantId: "", quantity: "", unitCost: "" }],
+                lines: purchase.lines.some((line) => line.choice.variantId === choice.variantId)
+                  ? purchase.lines.map((line) =>
+                      line.choice.variantId === choice.variantId
+                        ? { ...line, quantity: String((Number(line.quantity) || 0) + 1) }
+                        : line,
+                    )
+                  : [
+                      ...purchase.lines,
+                      {
+                        choice,
+                        quantity: "1",
+                        unitCost:
+                          choice.unitCostMinor === null
+                            ? ""
+                            : minorToMajorInput(choice.unitCostMinor),
+                      },
+                    ],
               })
             }
-          >
-            {t("suppliers.addLine")}
-          </button>
+          />
+          <div className="suppliers-lines">
+            {purchase.lines.map((line) => {
+              const change = (next: Partial<PurchaseLine>) =>
+                setPurchase({
+                  ...purchase,
+                  lines: purchase.lines.map((existing) =>
+                    existing.choice.variantId === line.choice.variantId
+                      ? { ...existing, ...next }
+                      : existing,
+                  ),
+                });
+              const name = `${line.choice.productName} ${line.choice.optionSummary ?? ""}`.trim();
+              return (
+                <div className="suppliers-line suppliers-line--money" key={line.choice.variantId}>
+                  <span className="suppliers-line__name">
+                    <strong>{line.choice.productName}</strong>
+                    <small className="muted">
+                      {line.choice.optionSummary ? `${line.choice.optionSummary} · ` : ""}
+                      {line.choice.sku}
+                    </small>
+                  </span>
+                  <input
+                    className="suppliers-line__qty"
+                    inputMode="numeric"
+                    aria-label={t("delivery.quantityOf", { name })}
+                    placeholder={t("suppliers.qtyShort")}
+                    value={line.quantity}
+                    onFocus={(event) => event.target.select()}
+                    onChange={(event) => change({ quantity: event.target.value })}
+                  />
+                  <input
+                    className="suppliers-line__cost"
+                    inputMode="decimal"
+                    aria-label={t("delivery.costOf", { name })}
+                    placeholder={t("suppliers.unitCost")}
+                    value={line.unitCost}
+                    onFocus={(event) => event.target.select()}
+                    onChange={(event) => change({ unitCost: event.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() =>
+                      setPurchase({
+                        ...purchase,
+                        lines: purchase.lines.filter(
+                          (existing) => existing.choice.variantId !== line.choice.variantId,
+                        ),
+                      })
+                    }
+                  >
+                    {t("cashier.remove")}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </Modal>
       ) : null}
 
@@ -1073,6 +1070,8 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
           onClose={() => setReminderFor(null)}
           onSave={saveReminder}
           busy={busy}
+          draft={reminderDraft.reminderId ? reminderDraft : undefined}
+          draftKey={reminderDraft.reminderId ?? "new"}
           saveLabel={
             reminderDraft.reminderId ? t("suppliers.saveReminder") : t("suppliers.addReminder")
           }
@@ -1197,6 +1196,8 @@ function Modal({
   onSave,
   busy,
   saveLabel,
+  draft,
+  draftKey,
 }: {
   title: string;
   children: ReactNode;
@@ -1204,6 +1205,10 @@ function Modal({
   onSave: () => void;
   busy: boolean;
   saveLabel: string;
+  /** The record being edited: Save appears once it changed. Omit when creating or for an action. */
+  draft?: unknown;
+  /** Changes when the same dialog starts editing another record. */
+  draftKey?: string;
 }) {
   const { t } = useI18n();
   const dialogRef = useModalA11y<HTMLDivElement>(onClose);
@@ -1216,9 +1221,11 @@ function Modal({
           <button className="button button--quiet" onClick={onClose} disabled={busy}>
             {t("pay.cancel")}
           </button>
-          <button className="button" onClick={onSave} disabled={busy}>
-            {saveLabel}
-          </button>
+          <WhenChanged value={draft} resetKey={draftKey}>
+            <button className="button" onClick={onSave} disabled={busy}>
+              {saveLabel}
+            </button>
+          </WhenChanged>
         </div>
       </div>
     </div>

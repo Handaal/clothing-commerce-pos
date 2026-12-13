@@ -23,6 +23,8 @@ export interface PosRosterEntry {
   readonly username: string;
   readonly name: string;
   readonly role: PosRole;
+  /** Shown as Owner instead of Manager. Only a label: it never grants anything. */
+  readonly owner?: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export interface PosRosterCacheEntry {
   readonly username: string;
   readonly name: string;
   readonly role: PosRole;
+  readonly owner?: boolean;
   readonly active: boolean;
 }
 

@@ -11,6 +11,7 @@ import { useExportSource } from "../export/ExportContext";
 import { joinSubtitle, rangeSubtitle } from "../export/helpers";
 import { OrderReceiptModal } from "../customers/OrderReceiptModal";
 import { formatMoney } from "../money";
+import { refundParts } from "../returns/refund-parts";
 import type { ReceiptIdentity } from "../pos/receipt-identity";
 import { awaitingConfirmation } from "../website/OnlineOrdersPanel";
 import { formatDateTime } from "../format";
@@ -38,11 +39,13 @@ interface CachedOrderDetail {
 const orderDetailCache = new Map<string, CachedOrderDetail>();
 
 // Payment-method labels for the methods the order API reports.
-type ApiPaymentMethod = "cash" | "cash_on_delivery" | "electronic";
+type ApiPaymentMethod = "cash" | "cash_on_delivery" | "electronic" | "card" | "instapay" | "wallet";
 function paymentMethodLabel(method: ApiPaymentMethod, t: T): string {
   if (method === "cash") return t("pay.method.cash");
   if (method === "cash_on_delivery") return t("website.orders.method.cash_on_delivery");
   if (method === "electronic") return t("orders.method.electronic");
+  if (method === "card" || method === "instapay" || method === "wallet")
+    return t(`pay.method.${method}`);
   return t("orders.method.other");
 }
 
@@ -73,8 +76,14 @@ function refundPill(status: "pending" | "failed" | "succeeded", t: T) {
 export function OrdersDesk({
   client,
   identity = null,
+  initialOrderId = null,
+  onBackToCustomer,
 }: {
   client: TenantCommerceClient;
+  /** Opens this order straight away, e.g. when arriving from a customer's purchase history. */
+  initialOrderId?: string | null;
+  /** Present only when the operator arrived from a customer. */
+  onBackToCustomer?: () => void;
   /** The heading reprinted receipts carry; null until the POS context has loaded. */
   identity?: ReceiptIdentity | null;
 }) {
@@ -221,6 +230,14 @@ export function OrdersDesk({
     },
     [client],
   );
+
+  // Once per requested order, so a later client change never pulls the operator back to it.
+  const openedInitialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialOrderId || openedInitialRef.current === initialOrderId) return;
+    openedInitialRef.current = initialOrderId;
+    void openOrder(initialOrderId);
+  }, [initialOrderId, openOrder]);
 
   const normalizedQuery = query.trim().toLowerCase();
   // End date is inclusive of the whole day, so compare against its final millisecond.
@@ -426,6 +443,15 @@ export function OrdersDesk({
         </section>
 
         <section className="orders-detail">
+          {onBackToCustomer ? (
+            <button
+              type="button"
+              className="button button--quiet orders-detail__back"
+              onClick={onBackToCustomer}
+            >
+              {t("orders.backToCustomer")}
+            </button>
+          ) : null}
           {!selectedId ? (
             <div className="staff-card">
               <p className="staff-empty">{t("orders.selectPrompt")}</p>
@@ -685,8 +711,16 @@ function OrderDetail({
                   </span>
                 </div>
                 <p className="muted">
-                  {t("orders.refundLine", { method: paymentMethodLabel(ret.refund.method, t) })} ·{" "}
-                  {ret.source}
+                  {t("orders.refundLine", {
+                    method: refundParts(ret)
+                      .map((part, _index, parts) =>
+                        parts.length === 1
+                          ? paymentMethodLabel(part.method, t)
+                          : `${paymentMethodLabel(part.method, t)} ${formatMoney(part.amountMinor, ret.refund.currency, locale)}`,
+                      )
+                      .join(" + "),
+                  })}{" "}
+                  · {ret.source}
                   {ret.refund.settlementReference
                     ? ` · ${t("orders.ref", { ref: ret.refund.settlementReference })}`
                     : ""}

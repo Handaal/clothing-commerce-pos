@@ -36,6 +36,9 @@ function normalizeRole(value: unknown): "admin" | "cashier" {
   return value;
 }
 
+// The cache holds no permissions (the server decides), so the old column only carries this display label.
+const OWNER_LABEL = '{"label":"owner"}';
+
 export class LocalUserStore {
   constructor(
     private readonly database: LocalDatabase,
@@ -54,7 +57,7 @@ export class LocalUserStore {
     return (
       this.database.connection
         .prepare(
-          `SELECT id, username, name, role FROM pos_users
+          `SELECT id, username, name, role, permissions_json FROM pos_users
            WHERE active = 1 ORDER BY role, name`,
         )
         .all() as unknown as Array<{
@@ -62,8 +65,15 @@ export class LocalUserStore {
         username: string;
         name: string;
         role: "admin" | "cashier";
+        permissions_json: string | null;
       }>
-    ).map((row) => ({ id: row.id, username: row.username, name: row.name, role: row.role }));
+    ).map((row) => ({
+      id: row.id,
+      username: row.username,
+      name: row.name,
+      role: row.role,
+      ...(row.permissions_json === OWNER_LABEL ? { owner: true } : {}),
+    }));
   }
 
   /** Replace the display-only roster cache with the server's pos_pin accounts (no secret crosses here). */
@@ -72,7 +82,7 @@ export class LocalUserStore {
       this.database.connection.prepare("DELETE FROM pos_users").run();
       const insert = this.database.connection.prepare(
         `INSERT INTO pos_users(id, username, name, role, pin_hash, permissions_json, active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', NULL, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)`,
       );
       const seen = new Set<string>();
       for (const entry of entries) {
@@ -85,6 +95,7 @@ export class LocalUserStore {
           username,
           normalizeName(entry.name),
           normalizeRole(entry.role),
+          entry.owner ? OWNER_LABEL : null,
           entry.active ? 1 : 0,
           timestamp,
           timestamp,

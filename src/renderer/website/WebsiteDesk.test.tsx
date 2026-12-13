@@ -271,7 +271,7 @@ describe("HomePagePanel", () => {
     wrap(<HomePagePanel client={client} fetchImpl={fetchImpl as never} />);
 
     const title = await screen.findByTestId("website-hero-title");
-    expect((screen.getByTestId("website-home-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("website-home-save")).toBeNull();
     fireEvent.change(title, { target: { value: "Summer drop" } });
     fireEvent.change(screen.getByTestId("website-hero-ctaLabel"), { target: { value: "Shop" } });
     fireEvent.click(screen.getByTestId("website-home-save"));
@@ -542,8 +542,12 @@ describe("CheckoutPanel", () => {
       ),
     );
     expect(await within(row).findByText("Off")).toBeTruthy();
-    // The reused returns-policy editor renders below with its save controls.
-    expect((await screen.findAllByRole("button", { name: "Save changes" })).length).toBe(1);
+    // The reused returns-policy editor renders below; its save bar appears once something changed.
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    fireEvent.click((await screen.findAllByRole("checkbox"))[0]!);
+    expect(screen.getAllByRole("button", { name: "Save changes" }).length).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
   it("is read-only without settings.manage, including the returns policy", async () => {

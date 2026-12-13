@@ -5,6 +5,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "../shell/i18n";
+import { SaveBar } from "../shell/SaveBar";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
 import { describeWebsiteError } from "./errors";
@@ -128,6 +129,16 @@ export function DeliveryPanel({
   );
 }
 
+const savedThreshold = (settings: StorefrontDeliverySettings): string =>
+  settings.freeDeliveryThresholdMinor === null ? "" : toMajor(settings.freeDeliveryThresholdMinor);
+const savedZones = (settings: StorefrontDeliverySettings): ZoneDraft[] =>
+  settings.zones.map((z) => ({
+    code: z.code,
+    name: z.name,
+    fee: toMajor(z.feeMinor),
+    active: z.active,
+  }));
+
 function BrandDelivery({
   client,
   brandId,
@@ -149,17 +160,8 @@ function BrandDelivery({
     try {
       const next = await client.getStorefrontDeliverySettings(brandId);
       setSettings(next);
-      setThreshold(
-        next.freeDeliveryThresholdMinor === null ? "" : toMajor(next.freeDeliveryThresholdMinor),
-      );
-      setZones(
-        next.zones.map((z) => ({
-          code: z.code,
-          name: z.name,
-          fee: toMajor(z.feeMinor),
-          active: z.active,
-        })),
-      );
+      setThreshold(savedThreshold(next));
+      setZones(savedZones(next));
     } catch (err) {
       setError(describeWebsiteError(err, t));
     }
@@ -211,96 +213,103 @@ function BrandDelivery({
       <SkeletonLines lines={3} label={t("website.delivery.loading")} />
     );
   const disabled = !canManage || saving;
+  const dirty =
+    threshold !== savedThreshold(settings) ||
+    JSON.stringify(zones) !== JSON.stringify(savedZones(settings));
   const update = (index: number, patch: Partial<ZoneDraft>) =>
     setZones(zones.map((z, i) => (i === index ? { ...z, ...patch } : z)));
 
   return (
-    <section className="staff-card" data-testid="website-delivery">
-      <PanelHead title={t("website.delivery.title")} count={zones.length} />
-      {!canManage ? <p className="notice">{t("website.readOnly")}</p> : null}
-      <label className="field">
-        {t("website.delivery.threshold", { currency: settings.currency })}
-        <input
-          value={threshold}
-          inputMode="decimal"
-          disabled={disabled}
-          data-testid="website-delivery-threshold"
-          onChange={(e) => setThreshold(e.target.value)}
-        />
-        <small className="muted">{t("website.delivery.thresholdHint")}</small>
-      </label>
-      {zones.map((zone, index) => (
-        <div className="website-zone-row" key={index} data-testid={`website-zone-${index}`}>
+    <>
+      <section className="staff-card" data-testid="website-delivery">
+        <PanelHead title={t("website.delivery.title")} count={zones.length} />
+        {!canManage ? <p className="notice">{t("website.readOnly")}</p> : null}
+        <label className="field">
+          {t("website.delivery.threshold", { currency: settings.currency })}
           <input
-            aria-label={t("website.delivery.code")}
-            placeholder="EG-C"
-            value={zone.code}
-            disabled={disabled}
-            data-testid={`website-zone-code-${index}`}
-            onChange={(e) => update(index, { code: e.target.value })}
-          />
-          <input
-            aria-label={t("website.delivery.area")}
-            placeholder={t("website.delivery.area")}
-            value={zone.name}
-            disabled={disabled}
-            data-testid={`website-zone-name-${index}`}
-            onChange={(e) => update(index, { name: e.target.value })}
-          />
-          <input
-            aria-label={t("website.delivery.fee", { currency: settings.currency })}
-            placeholder={t("website.delivery.fee", { currency: settings.currency })}
-            value={zone.fee}
+            value={threshold}
             inputMode="decimal"
             disabled={disabled}
-            data-testid={`website-zone-fee-${index}`}
-            onChange={(e) => update(index, { fee: e.target.value })}
+            data-testid="website-delivery-threshold"
+            onChange={(e) => setThreshold(e.target.value)}
           />
-          <label>
+          <small className="muted">{t("website.delivery.thresholdHint")}</small>
+        </label>
+        {zones.map((zone, index) => (
+          <div className="website-zone-row" key={index} data-testid={`website-zone-${index}`}>
             <input
-              type="checkbox"
-              checked={zone.active}
+              aria-label={t("website.delivery.code")}
+              placeholder="EG-C"
+              value={zone.code}
               disabled={disabled}
-              data-testid={`website-zone-active-${index}`}
-              onChange={(e) => update(index, { active: e.target.checked })}
-            />{" "}
-            {t("website.delivery.active")}
-          </label>
+              data-testid={`website-zone-code-${index}`}
+              onChange={(e) => update(index, { code: e.target.value })}
+            />
+            <input
+              aria-label={t("website.delivery.area")}
+              placeholder={t("website.delivery.area")}
+              value={zone.name}
+              disabled={disabled}
+              data-testid={`website-zone-name-${index}`}
+              onChange={(e) => update(index, { name: e.target.value })}
+            />
+            <input
+              aria-label={t("website.delivery.fee", { currency: settings.currency })}
+              placeholder={t("website.delivery.fee", { currency: settings.currency })}
+              value={zone.fee}
+              inputMode="decimal"
+              disabled={disabled}
+              data-testid={`website-zone-fee-${index}`}
+              onChange={(e) => update(index, { fee: e.target.value })}
+            />
+            <label>
+              <input
+                type="checkbox"
+                checked={zone.active}
+                disabled={disabled}
+                data-testid={`website-zone-active-${index}`}
+                onChange={(e) => update(index, { active: e.target.checked })}
+              />{" "}
+              {t("website.delivery.active")}
+            </label>
+            <button
+              type="button"
+              className="link link--danger"
+              disabled={disabled}
+              onClick={() => setZones(zones.filter((_, i) => i !== index))}
+            >
+              {t("website.siteText.remove")}
+            </button>
+          </div>
+        ))}
+        {error ? (
+          <span className="website-field-error" role="alert">
+            {error}
+          </span>
+        ) : null}
+        <div className="website-zone-add">
           <button
             type="button"
-            className="link link--danger"
-            disabled={disabled}
-            onClick={() => setZones(zones.filter((_, i) => i !== index))}
+            className="button button--quiet"
+            disabled={disabled || zones.length >= 60}
+            data-testid="website-zone-add"
+            onClick={() => setZones([...zones, { code: "", name: "", fee: "", active: true }])}
           >
-            {t("website.siteText.remove")}
+            {t("website.delivery.addArea")}
           </button>
         </div>
-      ))}
-      {error ? (
-        <span className="website-field-error" role="alert">
-          {error}
-        </span>
-      ) : null}
-      <div className="website-savebar">
-        <button
-          type="button"
-          className="button button--quiet"
-          disabled={disabled || zones.length >= 60}
-          data-testid="website-zone-add"
-          onClick={() => setZones([...zones, { code: "", name: "", fee: "", active: true }])}
-        >
-          {t("website.delivery.addArea")}
-        </button>
-        <button
-          type="button"
-          className="button button--complete"
-          disabled={disabled}
-          data-testid="website-delivery-save"
-          onClick={() => void save()}
-        >
-          {saving ? t("website.saving") : t("website.saveChanges")}
-        </button>
-      </div>
-    </section>
+      </section>
+      <SaveBar
+        dirty={dirty}
+        busy={saving}
+        testId="website-delivery-save"
+        onSave={() => void save()}
+        onDiscard={() => {
+          setThreshold(savedThreshold(settings));
+          setZones(savedZones(settings));
+          setError(null);
+        }}
+      />
+    </>
   );
 }

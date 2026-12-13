@@ -107,11 +107,13 @@ export function OverridePasswordPanel({ client }: { client: TenantCommerceClient
           {notice.text}
         </p>
       ) : null}
-      <div className="staff-modal__actions">
-        <button className="button" disabled={!ready || busy} onClick={() => void save()}>
-          {t("overridePassword.save")}
-        </button>
-      </div>
+      {pin || password || confirm ? (
+        <div className="staff-modal__actions">
+          <button className="button" disabled={!ready || busy} onClick={() => void save()}>
+            {t("overridePassword.save")}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
