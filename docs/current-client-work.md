@@ -1,6 +1,6 @@
 # Current POS work — December 14, 2026
 
-Baseline: SDK `0.79.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+Baseline: SDK `0.81.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
 emergency offline cash sales. Nothing is released.
 [README](../README.md) covers configuration and durable sale recovery.
 
@@ -148,3 +148,11 @@ The server side and the reasons are in the API's `docs/platform/recent-work.md`.
 The catalogue now loads product details in pages (`listProductDetails`) instead of one request per product.
 
 Not tried by hand: a real receipt or label printer, and these screens with the till offline.
+
+## Shift length and shifts per day (SDK 0.80.0, December 14)
+
+Settings → Business has "Shift length" and "Shifts per day" beside the start of the business day.
+`src/renderer/business-day.ts` keeps them (saved on the till, so they hold offline) and
+`cash-drawer/CashDrawerGate.tsx` applies them: the count is asked for when the shift's time is up, after the sale in
+progress, and with one shift a day the cashier's next shift starts the next business day. The rules are in the API's
+`docs/pos/cash-drawer-shifts.md`.

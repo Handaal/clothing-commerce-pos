@@ -13,18 +13,18 @@ function sourceFiles(directory: string): string[] {
 }
 
 describe("packaged SDK and renderer boundaries", () => {
-  it("locks the verified SDK 0.79.0 artifact", () => {
+  it("locks the verified SDK 0.81.0 artifact", () => {
     const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
     expect(packageJson.dependencies["@shifted/clothing-commerce-sdk"]).toBe(
-      "file:vendor/shifted-clothing-commerce-sdk-0.79.0.tgz",
+      "file:vendor/shifted-clothing-commerce-sdk-0.81.0.tgz",
     );
     const artifact = readFileSync(
-      path.join(root, "vendor", "shifted-clothing-commerce-sdk-0.79.0.tgz"),
+      path.join(root, "vendor", "shifted-clothing-commerce-sdk-0.81.0.tgz"),
     );
     expect(createHash("sha256").update(artifact).digest("hex")).toBe(
-      "03e072723b973685fed15184f0073e75675a357669d85b4f72fc19da985eba88",
+      "c8faff2251ee45b9bc29dec50aeced52b3da05d553a10c6f52f1ede0ef326280",
     );
   });
 
@@ -37,7 +37,7 @@ describe("packaged SDK and renderer boundaries", () => {
       .join("\n");
     expect(rendererSource).not.toMatch(/from ["'](?:node:|electron)/);
     expect(rendererSource).not.toContain("CLERK_SECRET_KEY");
-    expect(rendererSource).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
+    expect(rendererSource).not.toContain("DATABASE_URL");
   });
 
   it("keeps the preload bridge limited to named typed capabilities", () => {

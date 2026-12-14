@@ -9,22 +9,21 @@
 
     It targets those windows by the title markers start-dev.ps1 sets, then falls
     back to killing whatever is still listening on :3000 / :5173 plus any stray
-    electron.exe. Supabase is LEFT RUNNING on purpose (it is shared and slow to
-    boot); pass -StopSupabase to shut it down too.
+    electron.exe. The database is LEFT RUNNING on purpose; pass -StopDatabase to shut it down too.
 
     FOR LOCAL DEVELOPMENT ONLY.
 
-.PARAMETER StopSupabase
-    Also stop the local Supabase stack (pnpm supabase:stop in the API repo).
+.PARAMETER StopDatabase
+    Also stop the local database (pnpm db:stop in the API repo).
 
 .EXAMPLE
     .\stop-dev.ps1
 .EXAMPLE
-    .\stop-dev.ps1 -StopSupabase
+    .\stop-dev.ps1 -StopDatabase
 #>
 [CmdletBinding()]
 param(
-    [switch]$StopSupabase
+    [switch]$StopDatabase
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,23 +79,23 @@ if ($electrons) {
 }
 Write-Ok 'ports 3000 / 5173 cleared'
 
-# --- 3. Optionally stop Supabase ---------------------------------------------
-if ($StopSupabase) {
-    Write-Step 'Stopping Supabase local stack'
+# --- 3. Optionally stop the database ---------------------------------------------
+if ($StopDatabase) {
+    Write-Step 'Stopping the local database'
     if (Test-Path $ApiDir) {
         Push-Location $ApiDir
         try {
-            & cmd /c 'pnpm supabase:stop 2>nul' | Out-Null
-            Write-Ok 'Supabase stopped'
+            & cmd /c 'pnpm db:stop 2>nul' | Out-Null
+            Write-Ok 'Database stopped'
         } finally {
             Pop-Location
         }
     } else {
-        Write-Info "API repo not found at $ApiDir; skipping Supabase stop"
+        Write-Info "API repo not found at $ApiDir; skipping the database"
     }
 } else {
-    Write-Step 'Leaving Supabase running'
-    Write-Info 'pass -StopSupabase to shut it down too'
+    Write-Step 'Leaving the database running'
+    Write-Info 'pass -StopDatabase to shut it down too'
 }
 
 Write-Host "`nDev stack stopped." -ForegroundColor Green

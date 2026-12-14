@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { businessDateOf, businessDayEnd, businessToday, setBusinessDay } from "./business-day";
+import {
+  businessDateOf,
+  businessDay,
+  businessDayEnd,
+  businessToday,
+  setBusinessDay,
+  setBusinessDayFrom,
+  shiftEnd,
+} from "./business-day";
 
 afterEach(() => setBusinessDay({ startHour: 0 }));
 
@@ -42,5 +50,33 @@ describe("business day", () => {
     expect(businessToday(new Date("2026-12-09T01:00:00.000Z"))).toBe("2026-12-08");
     setBusinessDay({ startHour: 99 });
     expect(businessToday(new Date("2026-12-09T12:00:00"))).toBe("2026-12-08");
+  });
+
+  it("ends a shift after its length, never after its business day (SDK 0.80)", () => {
+    const eight = { ...cairo6, shiftHours: 8 };
+    // 10:00 Cairo + 8 hours = 18:00 Cairo.
+    expect(shiftEnd(new Date("2026-12-08T08:00:00.000Z"), eight).toISOString()).toBe(
+      "2026-12-08T16:00:00.000Z",
+    );
+    // Opened 23:00 Cairo: 8 hours would be 07:00, but the business day ends at 06:00.
+    expect(shiftEnd(new Date("2026-12-08T21:00:00.000Z"), eight).toISOString()).toBe(
+      "2026-12-09T04:00:00.000Z",
+    );
+    // No length: the whole business day.
+    expect(shiftEnd(new Date("2026-12-08T08:00:00.000Z"), cairo6).toISOString()).toBe(
+      "2026-12-09T04:00:00.000Z",
+    );
+  });
+
+  it("takes the settings in from the POS context and ignores a length out of range", () => {
+    setBusinessDayFrom({
+      businessDayStartHour: 6,
+      timezone: "Africa/Cairo",
+      shiftDurationHours: 8,
+      oneShiftPerDay: true,
+    });
+    expect(businessDay()).toEqual({ ...cairo6, shiftHours: 8, oneShiftPerDay: true });
+    setBusinessDay({ startHour: 6, shiftHours: 40 });
+    expect(businessDay()).toEqual({ startHour: 6 });
   });
 });

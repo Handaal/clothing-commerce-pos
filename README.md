@@ -4,7 +4,7 @@ Secure Electron cashier application with POS-native username/PIN login, connecte
 bounded emergency offline cash sales/synchronization. Main owns protected sessions, SQLite,
 durable commands and device signing; the Commerce API remains authoritative for business data.
 
-**Current baseline: 2026-12-14, SDK 0.79.0.** Read
+**Current baseline: 2026-12-14, SDK 0.81.0.** Read
 [current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
 follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
 is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/main/docs/platform/handover.md) is where a new collaborator
@@ -33,13 +33,13 @@ require connectivity; optional cached-policy voucher support is a separate expli
 ## Technology and contract
 
 Electron, React, TypeScript, Vite, Vitest, ESLint, Prettier, electron-builder, and pnpm.
-The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.79.0**:
+The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.81.0**:
 
-- Artifact: `vendor/shifted-clothing-commerce-sdk-0.79.0.tgz`.
-- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.79.0.tgz`.
-- SHA-256: `03e072723b973685fed15184f0073e75675a357669d85b4f72fc19da985eba88`.
+- Artifact: `vendor/shifted-clothing-commerce-sdk-0.81.0.tgz`.
+- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.81.0.tgz`.
+- SHA-256: `c8faff2251ee45b9bc29dec50aeced52b3da05d553a10c6f52f1ede0ef326280`.
 
-`tests/boundaries.test.ts` enforces the pin/hash. `0.79.0` adds the role audit fixes (refused deliveries, shop activity, expenses, receiving a whole delivery, PIN approvals, a till sign-in for existing staff); `0.78.0` split refunds; `0.77.0` home page promise boxes; `0.72.0` adds the shop licence (machine code + activation key in setup, Settings → Licence, renewal banner; ADR-046 in the API repo); `0.71.0` adds cash in / out, shift numbers and the shift summary (the end-of-shift report prints), manager approvals for big discounts and returns, backups, clock out everyone, leave deductions and receipt VAT lines; `0.70.0` makes shifts per cashier and adds the business day start hour (shifts end with the business day; reports read business days); `0.69.0` supplies the till cash drawer shifts (count
+`tests/boundaries.test.ts` enforces the pin/hash. `0.81.0` lets an order paid by card, InstaPay or wallet open; `0.80.0` adds the shift length and shifts per day settings; `0.79.0` adds the role audit fixes (refused deliveries, shop activity, expenses, receiving a whole delivery, PIN approvals, a till sign-in for existing staff); `0.78.0` split refunds; `0.77.0` home page promise boxes; `0.72.0` adds the shop licence (machine code + activation key in setup, Settings → Licence, renewal banner; ADR-046 in the API repo); `0.71.0` adds cash in / out, shift numbers and the shift summary (the end-of-shift report prints), manager approvals for big discounts and returns, backups, clock out everyone, leave deductions and receipt VAT lines; `0.70.0` makes shifts per cashier and adds the business day start hour (shifts end with the business day; reports read business days); `0.69.0` supplies the till cash drawer shifts (count
 at the start and end of a shift, expected vs counted in Reports; see
 [current client work](docs/current-client-work.md#cash-drawer-count-per-shift-sdk-069)); `0.68.0` the storefront-control audit fixes
 (website-brand flag, product `storefrontStatus`, home-page version check, sign-up removal, sales never
@@ -356,13 +356,13 @@ invalid origins are rejected and a missing production origin fails closed.
 
 The API repository remains separate. From its merged main checkout:
 
-1. start the API-capable local Supabase stack and reset migrations;
+1. start the local database in the API repository (`pnpm db:start`), which also applies migrations;
 2. provision the deterministic commerce fixture through `dev:provision-commerce-fixture`;
 3. set `POS_AUTH_SIGNING_KEY` on the API, create the first POS admin from Admin Mobile (or the API's
    authorized `createPosLogin`), configure the exact two origins above and start Next.js; and
 4. run this Electron app and sign in on the roster with that POS username + PIN.
 
-Never place a PIN, signing key, Supabase service-role key, or bearer token in this repository or
+Never place a PIN, signing key, database password, or bearer token in this repository or
 acceptance notes.
 
 The latest real connected-runtime result is recorded in

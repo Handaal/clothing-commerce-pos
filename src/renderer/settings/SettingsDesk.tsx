@@ -5,7 +5,7 @@ import type {
   ReturnSettings,
   TenantCommerceClient,
 } from "@shifted/clothing-commerce-sdk";
-import { hourLabel, setBusinessDay } from "../business-day";
+import { hourLabel, setBusinessDayFrom } from "../business-day";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { classifyCommerceError } from "../commerce/errors";
@@ -141,6 +141,9 @@ interface BusinessDraft {
   defaultCurrency: string;
   lowStockThreshold: string;
   businessDayStartHour: string;
+  /** Hours as text; "" = until the business day ends. */
+  shiftDurationHours: string;
+  shiftsPerDay: "one" | "many";
   cashierDiscountLimitPercent: string;
   requireRefundApproval: boolean;
 }
@@ -157,6 +160,8 @@ function toBusinessDraft(settings: BusinessSettings): BusinessDraft {
     defaultCurrency: settings.defaultCurrency,
     lowStockThreshold: String(settings.lowStockThreshold),
     businessDayStartHour: String(settings.businessDayStartHour ?? 0),
+    shiftDurationHours: settings.shiftDurationHours ? String(settings.shiftDurationHours) : "",
+    shiftsPerDay: settings.oneShiftPerDay ? "one" : "many",
     cashierDiscountLimitPercent: String(settings.cashierDiscountLimitPercent ?? 100),
     requireRefundApproval: settings.requireRefundApproval ?? false,
   };
@@ -237,10 +242,12 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
         defaultCurrency: draft.defaultCurrency.trim().toUpperCase(),
         lowStockThreshold,
         businessDayStartHour: Number(draft.businessDayStartHour),
+        shiftDurationHours: draft.shiftDurationHours ? Number(draft.shiftDurationHours) : null,
+        oneShiftPerDay: draft.shiftsPerDay === "one",
         cashierDiscountLimitPercent: Number(draft.cashierDiscountLimitPercent),
         requireRefundApproval: draft.requireRefundApproval,
       });
-      setBusinessDay({ startHour: result.businessDayStartHour, timeZone: result.defaultTimezone });
+      setBusinessDayFrom({ ...result, timezone: result.defaultTimezone });
       announceBusinessSettingsChanged();
       setSettings(result);
       setDraft(toBusinessDraft(result));
@@ -316,6 +323,44 @@ function BusinessTab({ client }: { client: TenantCommerceClient }) {
               }))}
             />
             <small className="insight-hint">{t("settings.businessDayStartHint")}</small>
+          </label>
+          <label className="field">
+            {t("settings.shiftLength")}
+            <Select<string>
+              ariaLabel={t("settings.shiftLength")}
+              value={draft.shiftDurationHours}
+              onChange={(value) => update({ shiftDurationHours: value })}
+              options={[
+                { value: "", label: t("settings.shiftLengthDay") },
+                ...Array.from({ length: 23 }, (_, index) => ({
+                  value: String(index + 1),
+                  label:
+                    index === 0
+                      ? t("settings.shiftLengthHour")
+                      : t("settings.shiftLengthHours", { hours: index + 1 }),
+                })),
+              ]}
+            />
+            <small className="insight-hint">{t("settings.shiftLengthHint")}</small>
+          </label>
+          <label className="field">
+            {t("settings.shiftsPerDay")}
+            <Select<"one" | "many">
+              ariaLabel={t("settings.shiftsPerDay")}
+              value={draft.shiftsPerDay}
+              onChange={(value) => update({ shiftsPerDay: value })}
+              options={[
+                { value: "one", label: t("settings.shiftsPerDayOne") },
+                { value: "many", label: t("settings.shiftsPerDayMany") },
+              ]}
+            />
+            <small className="insight-hint">
+              {t(
+                draft.shiftsPerDay === "one"
+                  ? "settings.shiftsPerDayOneHint"
+                  : "settings.shiftsPerDayManyHint",
+              )}
+            </small>
           </label>
           <label className="field">
             {t("settings.discountLimit")}

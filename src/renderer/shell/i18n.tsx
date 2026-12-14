@@ -1690,6 +1690,19 @@ const EN: Dict = {
   "settings.businessDayStartHint":
     "A day is the 24 hours from this hour. Sales before it count toward the day before, and every cashier must end their shift by then.",
   "settings.businessDayStartCalendar": "12:00 AM (calendar day)",
+  "settings.shiftLength": "Shift length",
+  "settings.shiftLengthDay": "Until the business day ends",
+  "settings.shiftLengthHour": "1 hour",
+  "settings.shiftLengthHours": "{hours} hours",
+  "settings.shiftLengthHint":
+    "When the time is up, the cashier counts the drawer and ends the shift before the next sale. A shift never runs past the end of the business day.",
+  "settings.shiftsPerDay": "Shifts per day",
+  "settings.shiftsPerDayOne": "One shift a day",
+  "settings.shiftsPerDayMany": "More than one shift a day",
+  "settings.shiftsPerDayOneHint":
+    "After ending their shift, a cashier can start the next one when the next business day starts.",
+  "settings.shiftsPerDayManyHint":
+    "A cashier can start a new shift as soon as they end the last one.",
   "settings.err.lowStockThreshold": "Low stock level must be a whole number from 1 to 1000.",
   "settings.contactEmail": "Contact email",
   "settings.contactPhone": "Contact phone",
@@ -1803,7 +1816,7 @@ const EN: Dict = {
   "settings.refundApproval": "Returns at the till need a manager's approval",
   "backups.title": "Automatic backups",
   "backups.intro":
-    "A full copy of the shop's data, saved once a day into a folder on the computer that runs the server. Older copies are deleted so only the newest ones stay.",
+    "A full copy of the shop's data and photos, saved once a day into a folder on the computer that runs the server. Older copies of the data are deleted so only the newest ones stay; every photo is kept.",
   "backups.loading": "Loading backups",
   "backups.unavailable":
     "Backups cannot run on the server's computer right now (the database was not found there). Settings can still be saved.",
@@ -2244,11 +2257,21 @@ const EN: Dict = {
   "drawer.report.started": "Started",
   "drawer.report.ended": "Ended",
   "drawer.report.cashier": "Cashier",
-  "drawer.report.dayOver": "Day ended, not closed",
+  "drawer.report.dayOver": "Time is up, not ended",
   "drawer.dayEndsAt": "Your shift ends with the business day, at {time}.",
   "drawer.dayOverTitle": "The business day is over",
   "drawer.dayOverBody":
     "The business day ended at {time}. {name}, count the cash in the drawer and end your shift before selling again.",
+  "drawer.shiftEndsAt": "Your shift ends at {time}.",
+  "drawer.shiftOverTitle": "Your shift time is over",
+  "drawer.shiftOverBody":
+    "The shift ended at {time}. {name}, count the cash in the drawer and end your shift before selling again.",
+  "drawer.doneTodayTitle": "{name}, your shift for today is done",
+  "drawer.doneTodayBody": "You ended your shift at {ended}. Your next shift can start at {next}.",
+  "drawer.doneTodayHint":
+    "This shop works one shift a day. The owner can change that in Settings → Business.",
+  "drawer.endOneShift":
+    "This shop works one shift a day. After ending this shift, {name} can’t sell again until {time}.",
   "drawer.dayOverButton": "Count and end shift",
   "pos.scanNotFound": "No product has the code “{query}”. Scan the next item, or check the label.",
   "cashier.lineOne": "1 item",
@@ -4068,6 +4091,18 @@ const AR: Dict = {
   "settings.businessDayStartHint":
     "اليوم هو ٢٤ ساعة تبدأ من هذه الساعة. المبيعات قبلها تُحسب لليوم السابق، وعلى كل كاشير إنهاء ورديته قبلها.",
   "settings.businessDayStartCalendar": "١٢:٠٠ ص (اليوم التقويمي)",
+  "settings.shiftLength": "مدة الوردية",
+  "settings.shiftLengthDay": "حتى نهاية يوم العمل",
+  "settings.shiftLengthHour": "ساعة واحدة",
+  "settings.shiftLengthHours": "عدد الساعات: {hours}",
+  "settings.shiftLengthHint":
+    "عند انتهاء المدة يعدّ الكاشير الدرج وينهي ورديته قبل البيعة التالية. لا تستمر الوردية بعد نهاية يوم العمل.",
+  "settings.shiftsPerDay": "عدد الورديات في اليوم",
+  "settings.shiftsPerDayOne": "وردية واحدة في اليوم",
+  "settings.shiftsPerDayMany": "أكثر من وردية في اليوم",
+  "settings.shiftsPerDayOneHint":
+    "بعد إنهاء الوردية، يبدأ الكاشير ورديته التالية مع بداية يوم العمل التالي.",
+  "settings.shiftsPerDayManyHint": "يمكن للكاشير بدء وردية جديدة فور إنهاء السابقة.",
   "settings.err.lowStockThreshold": "حد المخزون المنخفض يجب أن يكون رقمًا صحيحًا من 1 إلى 1000.",
   "settings.contactEmail": "بريد التواصل",
   "settings.contactPhone": "هاتف التواصل",
@@ -4179,7 +4214,7 @@ const AR: Dict = {
   "settings.refundApproval": "المرتجعات على الجهاز تحتاج موافقة المدير",
   "backups.title": "النسخ الاحتياطي التلقائي",
   "backups.intro":
-    "نسخة كاملة من بيانات المحل تُحفظ مرة يوميًا في مجلد على الجهاز الذي يشغّل الخادم. تُحذف النسخ الأقدم ويبقى الأحدث فقط.",
+    "نسخة كاملة من بيانات المحل وصوره تُحفظ مرة يوميًا في مجلد على الجهاز الذي يشغّل الخادم. تُحذف نسخ البيانات الأقدم ويبقى الأحدث فقط، وتبقى كل الصور محفوظة.",
   "backups.loading": "جارٍ تحميل النسخ الاحتياطية",
   "backups.unavailable":
     "لا يمكن عمل نسخ احتياطية على جهاز الخادم الآن (لم يتم العثور على قاعدة البيانات). يمكن حفظ الإعدادات.",
@@ -4609,11 +4644,21 @@ const AR: Dict = {
   "drawer.report.started": "البداية",
   "drawer.report.ended": "النهاية",
   "drawer.report.cashier": "الكاشير",
-  "drawer.report.dayOver": "انتهى اليوم ولم تُغلق",
+  "drawer.report.dayOver": "انتهى وقتها ولم تُنهَ",
   "drawer.dayEndsAt": "تنتهي ورديتك مع نهاية يوم العمل، الساعة {time}.",
   "drawer.dayOverTitle": "انتهى يوم العمل",
   "drawer.dayOverBody":
     "انتهى يوم العمل الساعة {time}. {name}، عُدّ النقدية في الدرج وأنهِ ورديتك قبل البيع مرة أخرى.",
+  "drawer.shiftEndsAt": "تنتهي ورديتك الساعة {time}.",
+  "drawer.shiftOverTitle": "انتهى وقت ورديتك",
+  "drawer.shiftOverBody":
+    "انتهت الوردية الساعة {time}. {name}، عُدّ النقدية في الدرج وأنهِ ورديتك قبل البيع مرة أخرى.",
+  "drawer.doneTodayTitle": "{name}، انتهت ورديتك اليوم",
+  "drawer.doneTodayBody": "أنهيت ورديتك الساعة {ended}. يمكن بدء ورديتك التالية الساعة {next}.",
+  "drawer.doneTodayHint":
+    "المتجر يعمل بوردية واحدة في اليوم. يمكن للمالك تغيير ذلك من الإعدادات ← النشاط.",
+  "drawer.endOneShift":
+    "المتجر يعمل بوردية واحدة في اليوم. بعد إنهاء هذه الوردية لن يتمكن {name} من البيع حتى {time}.",
   "drawer.dayOverButton": "عُدّ وأنهِ الوردية",
   "pos.scanNotFound": "لا يوجد منتج بالكود «{query}». امسح القطعة التالية أو راجع الملصق.",
   "cashier.lineOne": "صنف واحد",

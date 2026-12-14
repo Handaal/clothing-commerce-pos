@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { CashShift, TenantCommerceClient } from "@shifted/clothing-commerce-sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CashDrawerBridge, LocalCashMovement, LocalCashShift } from "../../shared/cash-drawer";
+import { businessDayEnd, setBusinessDay } from "../business-day";
 import { I18nProvider } from "../shell/i18n";
 import { ToastProvider } from "../shell/Toast";
 import { CashDrawerGate } from "./CashDrawerGate";
@@ -12,6 +13,7 @@ const REGISTER = "4b000000-0000-4000-8000-000000000001";
 const MEMBER = "2a000012-0000-4000-8000-000000000002";
 const OTHER_MEMBER = "2a000012-0000-4000-8000-000000000003";
 
+beforeEach(() => setBusinessDay({ startHour: 0 }));
 afterEach(cleanup);
 
 // In-memory stand-in for the till's saved shifts (the real one is SQLite in the main process).
@@ -139,6 +141,7 @@ function renderGate(
   client: TenantCommerceClient | null,
   online: boolean,
   operator: { membershipId: string | null; name: string } = { membershipId: MEMBER, name: "Mona" },
+  disabled = false,
 ) {
   return render(
     <I18nProvider>
@@ -150,6 +153,7 @@ function renderGate(
           operator={operator}
           client={client}
           online={online}
+          disabled={disabled}
         >
           {(drawer) => (
             <div>
@@ -273,6 +277,105 @@ describe("cash drawer gate", () => {
     // A new day: the cashier counts the drawer for a new shift.
     expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
     expect(bridge.rows[0]).toMatchObject({ countedCashMinor: 10_000 });
+  });
+
+  describe("shift length and shifts per day (SDK 0.80)", () => {
+    const HOUR = 3_600_000;
+    // A business day that started 12 hours ago, whatever time the tests run.
+    const midDay = () => ({
+      startHour: new Date(Date.now() - 12 * HOUR).getUTCHours(),
+      timeZone: "UTC",
+    });
+    async function shiftOpenedAgo(bridge: ReturnType<typeof memoryBridge>, hours: number) {
+      const opened = await bridge.open({
+        registerId: REGISTER,
+        currency: "EGP",
+        openingCashMinor: 10_000,
+        operatorMembershipId: MEMBER,
+        operatorName: "Mona",
+        note: null,
+      });
+      bridge.rows[0] = {
+        ...opened,
+        openedAt: new Date(Date.now() - hours * HOUR).toISOString(),
+      };
+    }
+
+    it("stops selling when the shift's length is up", async () => {
+      setBusinessDay({ ...midDay(), shiftHours: 4 });
+      const bridge = memoryBridge();
+      await shiftOpenedAgo(bridge, 5);
+      renderGate(bridge, null, false);
+      expect(await screen.findByText("Your shift time is over")).toBeTruthy();
+      expect(screen.queryByText("selling screen")).toBeNull();
+      expect(screen.getByRole("button", { name: "Count and end shift" })).toBeTruthy();
+    });
+
+    it("keeps selling inside the shift's length", async () => {
+      setBusinessDay({ ...midDay(), shiftHours: 8 });
+      const bridge = memoryBridge();
+      await shiftOpenedAgo(bridge, 5);
+      renderGate(bridge, null, false);
+      expect(await screen.findByText("selling screen")).toBeTruthy();
+    });
+
+    it("lets a sale in progress finish before asking for the count", async () => {
+      setBusinessDay({ ...midDay(), shiftHours: 4 });
+      const bridge = memoryBridge();
+      await shiftOpenedAgo(bridge, 5);
+      renderGate(bridge, null, false, undefined, true);
+      expect(await screen.findByText("selling screen")).toBeTruthy();
+      cleanup();
+      renderGate(bridge, null, false, undefined, false);
+      expect(await screen.findByText("Your shift time is over")).toBeTruthy();
+    });
+
+    it("does not start a second shift the same day when the shop works one a day", async () => {
+      setBusinessDay({ ...midDay(), oneShiftPerDay: true });
+      const bridge = memoryBridge();
+      await shiftOpenedAgo(bridge, 5);
+      renderGate(bridge, null, false);
+      fireEvent.click(await screen.findByRole("button", { name: /End the shift/ }));
+      expect(screen.getByText(/After ending this shift, Mona can’t sell again until/)).toBeTruthy();
+      fireEvent.change(screen.getByLabelText(/Cash in the drawer/), { target: { value: "100" } });
+      fireEvent.click(screen.getByRole("button", { name: /End shift with/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+      expect(await screen.findByText("Mona, your shift for today is done")).toBeTruthy();
+      expect(screen.queryByText("selling screen")).toBeNull();
+
+      // A colleague still starts their own shift.
+      cleanup();
+      renderGate(bridge, null, false, { membershipId: OTHER_MEMBER, name: "Omar" });
+      expect(await screen.findByText("Omar, count the cash drawer")).toBeTruthy();
+
+      // Yesterday's shift does not count.
+      cleanup();
+      const before = businessDayEnd(new Date(Date.now() - 24 * HOUR)).getTime() - 2 * HOUR;
+      bridge.rows[0] = {
+        ...bridge.rows[0]!,
+        openedAt: new Date(before).toISOString(),
+        closedAt: new Date(before + HOUR).toISOString(),
+      };
+      renderGate(bridge, null, false);
+      expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
+    });
+
+    it("counts a shift ended today on another till, and allows it again when the owner changes the setting", async () => {
+      setBusinessDay({ ...midDay(), oneShiftPerDay: true });
+      const at = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+      const client = {
+        getCurrentCashShift: vi.fn(async () => ({
+          shift: null,
+          endedToday: { openedAt: at(6), closedAt: at(1) },
+        })),
+      } as unknown as TenantCommerceClient;
+      renderGate(memoryBridge(), client, true);
+      expect(await screen.findByText("Mona, your shift for today is done")).toBeTruthy();
+      cleanup();
+      setBusinessDay(midDay());
+      renderGate(memoryBridge(), client, true);
+      expect(await screen.findByText("Mona, count the cash drawer")).toBeTruthy();
+    });
   });
 
   it("passes straight through on a till with no local drawer storage", () => {
