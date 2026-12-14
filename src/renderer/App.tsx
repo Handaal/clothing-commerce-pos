@@ -42,7 +42,7 @@ import { OfflineCashier, syncLabel, waitingSyncCount } from "./offline/cashier";
 import { OfflineRunwayNote } from "./offline/OfflineRunwayNote";
 import { needsCommissioning } from "./offline/commissioning";
 import { shouldAutoRefreshOffline } from "./offline/runway";
-import { setBusinessDay } from "./business-day";
+import { setBusinessDayFrom } from "./business-day";
 import { CashDrawerGate } from "./cash-drawer/CashDrawerGate";
 import { AttendanceClock } from "./pos/AttendanceClock";
 import { TeamClock } from "./pos/TeamClock";
@@ -510,6 +510,7 @@ export function PosApplication({
   // cashier so the offline cashier can render without a server session.
   const [authMode, setAuthMode] = useState<"connected" | "offline">("connected");
   const [offlineOperator, setOfflineOperator] = useState<OfflineStaffIdentity | null>(null);
+  const [offlineSaleActive, setOfflineSaleActive] = useState(false);
   const lastAutoRefreshRef = useRef<number | null>(null);
 
   const tenantClient = useMemo<TenantCommerceClient | null>(
@@ -800,12 +801,7 @@ export function PosApplication({
         // Server-owned business identity for receipt rendering (SDK 0.14.0). Configuration, not a
         // historical sale snapshot; captured alongside the selling registers.
         setBusiness(context.business.tenant);
-        setBusinessDay({
-          startHour: context.business.tenant.businessDayStartHour,
-          ...(context.business.tenant.timezone
-            ? { timeZone: context.business.tenant.timezone }
-            : {}),
-        });
+        setBusinessDayFrom(context.business.tenant);
         const resolution = resolveRegisters(context);
         if (resolution.kind === "none") {
           setContextPhase("empty");
@@ -1000,12 +996,7 @@ export function PosApplication({
       .getPosContext()
       .then((context) => {
         setBusiness(context.business.tenant);
-        setBusinessDay({
-          startHour: context.business.tenant.businessDayStartHour,
-          ...(context.business.tenant.timezone
-            ? { timeZone: context.business.tenant.timezone }
-            : {}),
-        });
+        setBusinessDayFrom(context.business.tenant);
         setBranchIdentities(
           Object.fromEntries(context.registers.map((item) => [item.registerId, item.branch])),
         );
@@ -1438,6 +1429,7 @@ export function PosApplication({
           }}
           client={null}
           online={false}
+          disabled={offlineSaleActive}
         >
           {(drawer) =>
             drawer.openScreen ? (
@@ -1457,6 +1449,7 @@ export function PosApplication({
                 registerName={register?.registerName}
                 branchName={register?.branchName}
                 renderShell={offlineShell(offlineOperator.displayName, leaveOffline)}
+                onSaleActive={setOfflineSaleActive}
                 trailingActions={drawer.endShiftButton}
               />
             )
@@ -1515,6 +1508,7 @@ export function PosApplication({
         operator={{ membershipId: operator?.id ?? null, name: offlineName }}
         client={tenantClient}
         online={syncStatus.networkOnline}
+        disabled={offlineSaleActive}
       >
         {(drawer) =>
           drawer.openScreen ? (
@@ -1561,6 +1555,7 @@ export function PosApplication({
                   </div>
                 ) : null
               }
+              onSaleActive={setOfflineSaleActive}
               trailingActions={drawer.endShiftButton}
             />
           )

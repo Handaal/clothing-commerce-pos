@@ -87,22 +87,29 @@ export async function syncCashDrawer(
   return { sent, refused, offline: false };
 }
 
+export interface ServerShiftState {
+  /** The cashier's open shift, now saved on this till too. */
+  readonly shift: LocalCashShift | null;
+  /** With no open shift: the one they already ended this business day, on any till (SDK 0.80). */
+  readonly endedToday: CashShift | null;
+}
+
 /**
  * If this till has no open shift saved for the cashier but the server holds one (they started it on
  * another till, or this till's local database was replaced), take the server's shift in so the cashier is
- * not asked to count again mid-shift.
+ * not asked to count again mid-shift. Also says whether they already worked a shift today elsewhere.
  */
 export async function adoptServerShift(
   bridge: CashDrawerBridge,
   client: TenantCommerceClient,
   registerId: string,
   cashier: CashDrawerCashier,
-): Promise<LocalCashShift | null> {
-  const { shift } = await client.getCurrentCashShift(
+): Promise<ServerShiftState> {
+  const { shift, endedToday = null } = await client.getCurrentCashShift(
     registerId,
     cashier.membershipId && UUID.test(cashier.membershipId) ? cashier.membershipId : null,
   );
-  if (!shift) return null;
+  if (!shift) return { shift: null, endedToday };
   const adopted = await bridge.adopt({
     id: shift.id,
     registerId: shift.registerId,
@@ -113,7 +120,7 @@ export async function adoptServerShift(
     openingCashMinor: shift.openingCashMinor,
     serverJson: JSON.stringify(shift),
   });
-  return adopted.closedAt === null ? adopted : null;
+  return { shift: adopted.closedAt === null ? adopted : null, endedToday: null };
 }
 
 /** The server's latest view of a saved shift (expected cash and difference), if it has answered. */

@@ -11,11 +11,12 @@ import {
 
 import type {
   CashDrawerBridge,
+  CashDrawerCashier,
   CashMovementKind,
   LocalCashMovement,
   LocalCashShift,
 } from "../../shared/cash-drawer";
-import { businessDayEnd } from "../business-day";
+import { businessDay, businessDayEnd, businessDayKnown, shiftEnd } from "../business-day";
 import { formatDateTime } from "../format";
 import { currencySymbol, formatMoney, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
@@ -29,19 +30,39 @@ import { adoptServerShift, serverView, syncCashDrawer } from "./sync";
 // The cashier's cash drawer count. A shift belongs to the signed-in cashier (like the Modar cafe POS):
 // before their first sale the cashier counts the cash in the drawer (the gate shows `openScreen` in place of
 // the selling screen until they do); "End shift" asks them to count it again and then shows whether it
-// matches what should be there. A shift must end with its business day: once that day is over the selling
-// screen is replaced until the cashier counts and ends the shift. Counts are saved on the till first, so
+// matches what should be there. A shift must end with its business day, or earlier when the owner set a shift
+// length (Settings → Business): once its time is up the selling screen is replaced until the cashier counts and
+// ends the shift, but never in the middle of a sale. With "one shift a day" a cashier who ended their shift
+// starts the next one the next business day. Counts are saved on the till first, so
 // this works offline, and sent to the API whenever there is a connection. The expected amount is only shown
 // after the count is entered (a blind count), so the count is honest.
 
 const SYNC_EVERY_MS = 30_000;
 const CLOCK_EVERY_MS = 30_000;
 
-/** When the shift's business day ends: the server's answer when it has one, else worked out here. */
-export function shiftDayEnd(shift: LocalCashShift): Date {
-  const server = serverView(shift);
-  if (server?.businessDayEndsAt) return new Date(server.businessDayEndsAt);
-  return businessDayEnd(new Date(shift.openedAt));
+/**
+ * When the shift must end. Worked out from the settings this till last saw, so a change the owner makes
+ * during the shift counts; a till that never saw them uses the server's answer.
+ */
+export function shiftEndsAt(shift: LocalCashShift): Date {
+  if (!businessDayKnown()) {
+    const server = serverView(shift);
+    const end = server?.endsAt ?? server?.businessDayEndsAt;
+    if (end) return new Date(end);
+  }
+  return shiftEnd(new Date(shift.openedAt));
+}
+
+/** A shift the cashier already worked, on this till or another. */
+interface EndedShift {
+  readonly openedAt: string;
+  readonly closedAt: string;
+}
+
+function belongsTo(shift: LocalCashShift, cashier: CashDrawerCashier): boolean {
+  return cashier.membershipId
+    ? shift.openedByMembershipId === cashier.membershipId
+    : shift.openedByMembershipId === null && shift.openedByName === cashier.name;
 }
 
 export interface CashDrawerOperator {
@@ -65,7 +86,7 @@ export interface CashDrawerGateProps {
   /** Null while there is no server session (offline PIN unlock): counts are kept for later. */
   readonly client: TenantCommerceClient | null;
   readonly online: boolean;
-  /** Stops the gate while a sale or return must not be interrupted. */
+  /** A sale or return is in progress: the shift can't be ended and its end time waits for it. */
   readonly disabled?: boolean;
   readonly children: (slots: CashDrawerSlots) => ReactNode;
 }
@@ -99,6 +120,7 @@ export function CashDrawerGate({
   const [phase, setPhase] = useState<Phase>("loading");
   const [shift, setShift] = useState<LocalCashShift | null>(null);
   const [lastClosed, setLastClosed] = useState<LocalCashShift | null>(null);
+  const [endedShift, setEndedShift] = useState<EndedShift | null>(null);
   const [waiting, setWaiting] = useState(0);
   const [closing, setClosing] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -117,9 +139,24 @@ export function CashDrawerGate({
     if (!bridge || !registerId) return;
     try {
       let current = await bridge.current(cashier);
-      if (!current && client && online)
-        current = await adoptServerShift(bridge, client, registerId, cashier).catch(() => null);
-      const [recent, pending] = await Promise.all([bridge.recent(registerId, 5), bridge.pending()]);
+      let ended: EndedShift | null = null;
+      if (!current && client && online) {
+        const server = await adoptServerShift(bridge, client, registerId, cashier).catch(
+          () => null,
+        );
+        current = server?.shift ?? null;
+        if (server?.endedToday?.closedAt)
+          ended = { openedAt: server.endedToday.openedAt, closedAt: server.endedToday.closedAt };
+      }
+      const [recent, pending] = await Promise.all([
+        bridge.recent(registerId, 200),
+        bridge.pending(),
+      ]);
+      // The count on this till may not have reached the server yet.
+      const local = recent.find((item) => item.closedAt !== null && belongsTo(item, cashier));
+      if (local?.closedAt && (!ended || Date.parse(local.openedAt) > Date.parse(ended.openedAt)))
+        ended = { openedAt: local.openedAt, closedAt: local.closedAt };
+      setEndedShift(ended);
       setShift(current);
       setLastClosed(recent.find((item) => item.closedAt !== null) ?? null);
       setWaiting(pending.length);
@@ -196,15 +233,23 @@ export function CashDrawerGate({
       </>
     );
 
-  const dayEnd = shift ? shiftDayEnd(shift) : null;
-  const dayOver = dayEnd !== null && now >= dayEnd.getTime();
+  const end = shift ? shiftEndsAt(shift) : null;
+  const timeUp = end !== null && now >= end.getTime();
+  // Its own length ran out while the business day goes on.
+  const lengthUp = timeUp && now < businessDayEnd(new Date(shift!.openedAt)).getTime();
+  // One shift a day: after ending it, the cashier's next shift starts with the next business day.
+  const nextShiftAt =
+    !shift && endedShift && businessDay().oneShiftPerDay
+      ? businessDayEnd(new Date(endedShift.openedAt))
+      : null;
+  const doneForToday = nextShiftAt !== null && now < nextShiftAt.getTime();
 
   const endShiftButton = shift ? (
     <div className="header-group header-group--drawer">
       <button
         type="button"
         className="button button--quiet"
-        disabled={disabled || dayOver}
+        disabled={disabled || timeUp}
         onClick={() => setMoving(true)}
       >
         {t("drawer.move.button")}
@@ -222,13 +267,13 @@ export function CashDrawerGate({
   ) : null;
 
   const openScreen = shift ? (
-    dayOver ? (
+    timeUp && !disabled ? (
       <div className="cash-drawer-open" role="alert">
-        <h2>{t("drawer.dayOverTitle")}</h2>
+        <h2>{t(lengthUp ? "drawer.shiftOverTitle" : "drawer.dayOverTitle")}</h2>
         <p className="muted">
-          {t("drawer.dayOverBody", {
+          {t(lengthUp ? "drawer.shiftOverBody" : "drawer.dayOverBody", {
             name: shift.openedByName,
-            time: formatDateTime(dayEnd!.toISOString(), locale),
+            time: formatDateTime(end!.toISOString(), locale),
           })}
         </p>
         <button type="button" className="button" onClick={() => setClosing(true)}>
@@ -236,6 +281,22 @@ export function CashDrawerGate({
         </button>
       </div>
     ) : null
+  ) : doneForToday ? (
+    <div className="cash-drawer-open" role="status">
+      <h2>{t("drawer.doneTodayTitle", { name: operator.name })}</h2>
+      <p className="muted">
+        {t("drawer.doneTodayBody", {
+          ended: formatDateTime(endedShift!.closedAt, locale),
+          next: formatDateTime(nextShiftAt!.toISOString(), locale),
+        })}
+      </p>
+      <p className="insight-hint">{t("drawer.doneTodayHint")}</p>
+      {waiting > 0 ? (
+        <p className="insight-hint" role="status">
+          {t("drawer.waiting", { count: waiting })}
+        </p>
+      ) : null}
+    </div>
   ) : (
     <OpenDrawerForm
       bridge={bridge}
@@ -310,6 +371,9 @@ function OpenDrawerForm({
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const start = new Date();
+  const end = shiftEnd(start);
+  const endsEarly = end.getTime() < businessDayEnd(start).getTime();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -342,8 +406,8 @@ function OpenDrawerForm({
       <h2>{t("drawer.openTitle", { name: operator.name })}</h2>
       <p className="muted">{t("drawer.openBody")}</p>
       <p className="insight-hint">
-        {t("drawer.dayEndsAt", {
-          time: formatDateTime(businessDayEnd(new Date()).toISOString(), locale),
+        {t(endsEarly ? "drawer.shiftEndsAt" : "drawer.dayEndsAt", {
+          time: formatDateTime(end.toISOString(), locale),
         })}
       </p>
       {lastClosed?.countedCashMinor !== null && lastClosed?.countedCashMinor !== undefined ? (
@@ -433,6 +497,11 @@ function CloseDrawerDialog({
     result ? onFinished() : busy ? undefined : onCancel(),
   );
   const minor = parseMajorToMinor(amount);
+  // One shift a day: say that ending it now is final for today (not when the day is over anyway).
+  const [oneShiftUntil] = useState(() => {
+    const next = businessDayEnd(new Date(shift.openedAt));
+    return businessDay().oneShiftPerDay && next.getTime() > Date.now() ? next : null;
+  });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -558,6 +627,14 @@ function CloseDrawerDialog({
         ) : (
           <>
             <p className="muted">{t("drawer.endBody")}</p>
+            {oneShiftUntil ? (
+              <p className="notice notice--warning">
+                {t("drawer.endOneShift", {
+                  name: shift.openedByName,
+                  time: formatDateTime(oneShiftUntil.toISOString(), locale),
+                })}
+              </p>
+            ) : null}
             <label className="field">
               <span>{t("drawer.cashInDrawer", { symbol: currencySymbol(currency, locale) })}</span>
               <input

@@ -1,24 +1,80 @@
 // The business day (SDK 0.70). The owner picks the hour a shop day starts (Settings → Business, 0–23, in the
 // business time zone); a day is the 24 hours from that hour, as in the Modar cafe POS. Reports read whole
 // business days, and a cashier's shift must end with the business day it started in. The till learns the
-// hour from the POS context (`business.tenant.businessDayStartHour` / `timezone`) and keeps it here so the
-// report dates and the end-of-day check work offline too.
+// hour from the POS context (`business.tenant.businessDayStartHour` / `timezone`) and keeps it here, saved on
+// this till, so the report dates and the end-of-day check work offline too. Since SDK 0.80 the owner also picks
+// how long a shift lasts (never past its business day) and whether a cashier works one shift a day or more.
 
 export interface BusinessDayConfig {
   /** 0–23; 0 means the calendar day. */
   readonly startHour: number;
   /** IANA time zone of the business; undefined falls back to this computer's clock. */
   readonly timeZone?: string;
+  /** Hours a shift lasts from its opening (1–23); null or missing: until the business day ends. */
+  readonly shiftHours?: number | null;
+  /** A cashier starts at most one shift per business day. */
+  readonly oneShiftPerDay?: boolean;
 }
 
-let current: BusinessDayConfig = { startHour: 0 };
+const STORAGE_KEY = "pos.business-day";
 
-export function setBusinessDay(config: BusinessDayConfig): void {
+function clean(config: BusinessDayConfig): BusinessDayConfig {
   const hour = Math.trunc(config.startHour);
-  current = {
+  const shiftHours = config.shiftHours ?? null;
+  return {
     startHour: Number.isFinite(hour) ? Math.min(23, Math.max(0, hour)) : 0,
     ...(config.timeZone ? { timeZone: config.timeZone } : {}),
+    ...(shiftHours !== null && Number.isInteger(shiftHours) && shiftHours >= 1 && shiftHours <= 23
+      ? { shiftHours }
+      : {}),
+    ...(config.oneShiftPerDay === true ? { oneShiftPerDay: true } : {}),
   };
+}
+
+function saved(): BusinessDayConfig | null {
+  try {
+    const value = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) ?? "null",
+    ) as BusinessDayConfig | null;
+    return value && typeof value.startHour === "number" ? clean(value) : null;
+  } catch {
+    return null; // No storage (tests, other contexts): use the calendar day until the context loads.
+  }
+}
+
+const remembered = saved();
+let current: BusinessDayConfig = remembered ?? { startHour: 0 };
+let known = remembered !== null;
+
+/** Takes in the business's settings and remembers them for a start without a connection. */
+export function setBusinessDay(config: BusinessDayConfig): void {
+  current = clean(config);
+  known = true;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Storage full or unavailable: the settings still apply until the till restarts.
+  }
+}
+
+/** Takes in the settings as the POS context and the business settings carry them. */
+export function setBusinessDayFrom(settings: {
+  readonly businessDayStartHour: number;
+  readonly timezone?: string | undefined;
+  readonly shiftDurationHours: number | null;
+  readonly oneShiftPerDay: boolean;
+}): void {
+  setBusinessDay({
+    startHour: settings.businessDayStartHour,
+    ...(settings.timezone ? { timeZone: settings.timezone } : {}),
+    shiftHours: settings.shiftDurationHours,
+    oneShiftPerDay: settings.oneShiftPerDay,
+  });
+}
+
+/** Whether this till has ever learnt the business's settings (else `businessDay()` is only a default). */
+export function businessDayKnown(): boolean {
+  return known;
 }
 
 export function businessDay(): BusinessDayConfig {
@@ -122,6 +178,13 @@ export function businessDayEnd(at: Date, config: BusinessDayConfig = current): D
       config.timeZone,
     ),
   );
+}
+
+/** When a shift opened at `openedAt` must end: after its length, but never after its business day. */
+export function shiftEnd(openedAt: Date, config: BusinessDayConfig = current): Date {
+  const dayEnd = businessDayEnd(openedAt, config);
+  if (!config.shiftHours) return dayEnd;
+  return new Date(Math.min(openedAt.getTime() + config.shiftHours * HOUR_MS, dayEnd.getTime()));
 }
 
 /** "06:00" style label for an hour; hour 0 is labelled by the caller as the calendar day. */

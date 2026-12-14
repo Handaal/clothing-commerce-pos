@@ -4,12 +4,12 @@
 
 .DESCRIPTION
     Brings up the full local dev stack in the right order:
-        Docker  ->  Supabase  ->  Commerce API (:3000)  ->  POS (Vite + Electron)
+        Docker  ->  Database  ->  Commerce API (:3000)  ->  POS (Vite + Electron)
 
     The API and POS each run `pnpm dev`, which is long-running, so this script
     launches them in their own PowerShell windows and leaves them open. Close
-    those windows (or Ctrl+C in them) to stop the servers. Supabase keeps
-    running across sessions; stop it with `pnpm supabase:stop` in the API repo.
+    those windows (or Ctrl+C in them) to stop the servers. The database keeps
+    running across sessions; stop it with `pnpm db:stop` in the API repo.
 
     FOR LOCAL DEVELOPMENT ONLY. Do not use for packaged/production runs.
 
@@ -59,7 +59,7 @@ if (-not (Test-Path $ApiDir)) {
     Fail "Commerce API repo not found at: $ApiDir (expected as a sibling of the POS repo)."
 }
 
-# NOTE: native tools (docker, pnpm, supabase) often write warnings to stderr.
+# NOTE: native tools (docker, pnpm) often write warnings to stderr.
 # Under $ErrorActionPreference='Stop' PowerShell turns that stderr into a thrown
 # error even on success, so every native call below is routed through cmd.exe
 # (which swallows stderr internally) and judged only by its real exit code.
@@ -84,18 +84,12 @@ if ((Invoke-Native 'docker info') -ne 0) {
 }
 Write-Ok 'Docker is running'
 
-# --- 2. Supabase -------------------------------------------------------------
-Write-Step 'Checking Supabase local stack'
+# --- 2. Database -------------------------------------------------------------
+Write-Step 'Starting the database (and applying new migrations)'
 Push-Location $ApiDir
 try {
-    $status = (& cmd /c 'pnpm supabase:status 2>nul') | Out-String
-    if ($status -match 'DB_URL') {
-        Write-Ok 'Supabase stack is already up'
-    } else {
-        Write-Warn2 'Supabase not up - starting it (this can take a minute)...'
-        if ((Invoke-Native 'pnpm supabase:start') -ne 0) { Fail 'Supabase failed to start.' }
-        Write-Ok 'Supabase started'
-    }
+    if ((Invoke-Native 'pnpm db:start') -ne 0) { Fail 'The database failed to start. Run `pnpm db:start` in the API repo to see why.' }
+    Write-Ok 'Database is up'
 } finally {
     Pop-Location
 }
@@ -162,4 +156,4 @@ if (-not $SkipPos) {
 
 Write-Host "`nDev stack launch complete." -ForegroundColor Green
 Write-Host "API and POS run in their own windows; close them to stop." -ForegroundColor DarkGray
-Write-Host "Supabase stays up across sessions (stop with 'pnpm supabase:stop' in the API repo)." -ForegroundColor DarkGray
+Write-Host "The database stays up across sessions (stop with 'pnpm db:stop' in the API repo)." -ForegroundColor DarkGray

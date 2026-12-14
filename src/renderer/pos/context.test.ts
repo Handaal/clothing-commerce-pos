@@ -41,6 +41,8 @@ function context(registers: PosContextResponse["registers"]): PosContextResponse
         taxIdentifier: null,
         receipt: ReceiptDesignSchema.parse({}),
         businessDayStartHour: 0,
+        shiftDurationHours: null,
+        oneShiftPerDay: false,
         cashierDiscountLimitPercent: 100,
         requireRefundApproval: false,
       },

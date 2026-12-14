@@ -7,7 +7,7 @@ export function commerceApiBaseUrl(): string {
 }
 
 /**
- * Optional public object-storage base (e.g. "http://127.0.0.1:54321/storage/v1/object/public") used to
+ * Optional address of the shop's photos (the API serves them, e.g. "http://localhost:3000/media") used to
  * show saved photos as thumbnails. Undefined when not configured: screens then show the stored path.
  */
 export function publicMediaBaseUrl(): string | undefined {

@@ -173,6 +173,8 @@ interface OfflineCashierProps {
   readonly extraActions?: ReactNode;
   /** Header actions placed last (the cash drawer group), matching the connected register. */
   readonly trailingActions?: ReactNode;
+  /** Told when a sale is in progress (items in the cart), so the end of a shift waits for it. */
+  readonly onSaleActive?: (active: boolean) => void;
   /**
    * Wraps the cashier in the app frame (sidebar + header) so offline selling looks exactly like the
    * connected register. Without it a bare header row is rendered (tests / standalone use).
@@ -199,6 +201,7 @@ export function OfflineCashier({
   branchName,
   extraActions,
   trailingActions,
+  onSaleActive,
   renderShell,
 }: OfflineCashierProps) {
   const { t, locale } = useI18n();
@@ -257,6 +260,11 @@ export function OfflineCashier({
     const initial = window.setTimeout(() => void refreshUnacknowledged(), 0);
     return () => window.clearTimeout(initial);
   }, [refreshUnacknowledged]);
+  const saleActive = cart.length > 0 || submitting || receipt !== null;
+  useEffect(() => {
+    onSaleActive?.(saleActive);
+    return () => onSaleActive?.(false);
+  }, [onSaleActive, saleActive]);
   const selectedProduct = products.find((item) => item.productId === selectedProductId) ?? null;
   const total = cartTotal(cart);
   const cartKey = JSON.stringify(cart.map((line) => [line.variantId, line.quantity]));

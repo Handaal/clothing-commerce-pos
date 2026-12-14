@@ -10,6 +10,8 @@ function business(overrides: Partial<BusinessIdentity> = {}): BusinessIdentity {
     taxIdentifier: "EG-123456789",
     receipt: ReceiptDesignSchema.parse({}),
     businessDayStartHour: 0,
+    shiftDurationHours: null,
+    oneShiftPerDay: false,
     cashierDiscountLimitPercent: 100,
     requireRefundApproval: false,
     ...overrides,
