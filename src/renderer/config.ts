@@ -1,4 +1,7 @@
-export const POS_CLIENT = { type: "pos-desktop", version: "0.1.0" } as const;
+import { SDK_VERSION } from "@shifted/clothing-commerce-sdk";
+
+// The SDK version is what the server compares to its minimum (ADR-048: too-old tills are told to update).
+export const POS_CLIENT = { type: "pos-desktop", version: SDK_VERSION } as const;
 
 export function commerceApiBaseUrl(): string {
   const value = import.meta.env.COMMERCE_API_URL?.trim();

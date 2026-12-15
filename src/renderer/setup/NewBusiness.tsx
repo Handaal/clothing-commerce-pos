@@ -5,11 +5,12 @@ import {
   type CommerceClient,
   type CreateBusinessInput,
 } from "@shifted/clothing-commerce-sdk";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isPosPinFormat } from "../../shared/pos-auth";
 import type { PosSessionLoginResult } from "../../shared/pos-session";
 import { MachineCode } from "../licence/ActivationPanel";
+import type { LicenceClient } from "../licence/local-licence";
 import { useLicence } from "../licence/useLicence";
 import { useI18n } from "../shell/i18n";
 import { SetupCard, SetupCheck, SetupError, SetupField, SetupFrame } from "./parts";
@@ -45,8 +46,11 @@ export function NewBusiness({
   onSignIn,
   onReady,
   onExists,
+  licence = null,
 }: {
   client: CommerceClient;
+  /** This computer's licence (ADR-048): its saved key is sent with the business, so it is not asked again. */
+  licence?: LicenceClient | null;
   /** Signs in to the till session without leaving this screen. */
   onSignIn: (username: string, pin: string) => Promise<PosSessionLoginResult>;
   /** The owner has seen the recovery code; the shop stages follow. */
@@ -64,7 +68,23 @@ export function NewBusiness({
   const [result, setResult] = useState<{ code: string | null } | null>(null);
   const [written, setWritten] = useState(false);
   // The machine code to send to Shifted for the activation key.
-  const { status: licence } = useLicence(client);
+  const { status: licenceStatus } = useLicence(licence ?? client);
+  const [keyOnFile, setKeyOnFile] = useState(false);
+  useEffect(() => {
+    if (!licence) return;
+    let active = true;
+    void licence
+      .savedKey()
+      .then((key) => {
+        if (!active || !key) return;
+        setDraft((current) => ({ ...current, activationKey: key }));
+        setKeyOnFile(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [licence]);
   const [copied, setCopied] = useState(false);
   // An uncertain answer repeats exactly this request, so the business is created once.
   const request = useRef<CreateBusinessInput | null>(null);
@@ -239,15 +259,17 @@ export function NewBusiness({
           next();
         }}
       >
-        <SetupCard title={t("setup.codeTitle")}>
-          <MachineCode status={licence} copied={copied} onCopied={() => setCopied(true)} />
-          <SetupField
-            {...field("activationKey", "setup.codeTitle", true)}
-            hint={t("setup.codeHint")}
-            dir="ltr"
-            autoFocus
-          />
-        </SetupCard>
+        {keyOnFile ? null : (
+          <SetupCard title={t("setup.codeTitle")}>
+            <MachineCode status={licenceStatus} copied={copied} onCopied={() => setCopied(true)} />
+            <SetupField
+              {...field("activationKey", "setup.codeTitle", true)}
+              hint={t("setup.codeHint")}
+              dir="ltr"
+              autoFocus
+            />
+          </SetupCard>
+        )}
         <SetupCard title={t("setup.title.business")}>
           <div className="setup-grid">
             <SetupField {...field("businessName", "setup.businessName", true)} maxLength={200} />

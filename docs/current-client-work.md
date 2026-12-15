@@ -1,6 +1,6 @@
 # Current POS work — December 14, 2026
 
-Baseline: SDK `0.81.0`, POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
+Baseline: SDK `0.82.0` (a licence key per till computer, self-updating Shifted POS, ADR-048), POS-native username/PIN sign-in, one-time business setup (ADR-045), online-first selling with bounded
 emergency offline cash sales. Nothing is released.
 [README](../README.md) covers configuration and durable sale recovery.
 
