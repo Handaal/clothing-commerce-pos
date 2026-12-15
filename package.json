@@ -111,7 +111,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "${env.ZEE_UPDATES_URL}"
+        "url": "https://updates.invalid/pos/"
       }
     ]
   },
