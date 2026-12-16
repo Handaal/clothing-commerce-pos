@@ -30,6 +30,11 @@ import type { ReturnsBridge, ReturnSession, ReturnIntent } from "../shared/retur
 import type { ConnectedSaleIntent, ConnectedSaleSession, SalesBridge } from "../shared/sales";
 import type { PosAuthBridge, PosRosterCacheEntry } from "../shared/pos-auth";
 import type { LicenceBridge } from "../shared/licence";
+import type {
+  LocalBackupPhoto,
+  LocalBackupSettings,
+  LocalBackupsBridge,
+} from "../shared/local-backups";
 import type { UpdateState, UpdatesBridge } from "../shared/updates";
 import type { PrinterConfig, PrintingBridge } from "../shared/printing";
 import type { PosSessionBridge } from "../shared/pos-session";
@@ -141,6 +146,19 @@ const licenceBridge: LicenceBridge = Object.freeze({
 });
 
 contextBridge.exposeInMainWorld("licence", licenceBridge);
+
+// SDK 0.83: copies of the server's backups in a folder on this computer (written by the main process).
+const localBackupsBridge: LocalBackupsBridge = Object.freeze({
+  settings: () => ipcRenderer.invoke("local-backups:settings"),
+  saveSettings: (settings: LocalBackupSettings) =>
+    ipcRenderer.invoke("local-backups:save-settings", settings),
+  has: (fileName: string) => ipcRenderer.invoke("local-backups:has", fileName),
+  saveFile: (fileName: string, bytes: Uint8Array) =>
+    ipcRenderer.invoke("local-backups:save-file", fileName, bytes),
+  copyPhotos: (photos: readonly LocalBackupPhoto[]) =>
+    ipcRenderer.invoke("local-backups:copy-photos", photos),
+});
+contextBridge.exposeInMainWorld("localBackups", localBackupsBridge);
 
 // ADR-048: this POS's own updates.
 const updatesBridge: UpdatesBridge = Object.freeze({

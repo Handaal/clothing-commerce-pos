@@ -4,7 +4,7 @@ Secure Electron cashier application with POS-native username/PIN login, connecte
 bounded emergency offline cash sales/synchronization. Main owns protected sessions, SQLite,
 durable commands and device signing; the Commerce API remains authoritative for business data.
 
-**Current baseline: 2026-12-15, SDK 0.82.0.** Read
+**Current baseline: 2026-12-16, SDK 0.83.0.** Read
 [current client work](docs/current-client-work.md) for low-stock/lifecycle, discounts, customer
 follow-up, reports/exports and verification. The API repository's `docs/platform/current-v1-state.md`
 is the cross-repository snapshot, and its [hand-over guide](https://github.com/Handaal/clothing-commerce-api/blob/main/docs/platform/handover.md) is where a new collaborator
@@ -33,13 +33,13 @@ require connectivity; optional cached-policy voucher support is a separate expli
 ## Technology and contract
 
 Electron, React, TypeScript, Vite, Vitest, ESLint, Prettier, electron-builder, and pnpm.
-The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.82.0**:
+The application consumes only the vendored, packed `@shifted/clothing-commerce-sdk` **0.83.0**:
 
-- Artifact: `vendor/shifted-clothing-commerce-sdk-0.82.0.tgz`.
-- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.82.0.tgz`.
-- SHA-256: `e9922fe6a5a8b7f09037a0d03300c3b350b11b1866a4528800578e126efcfa8f`.
+- Artifact: `vendor/shifted-clothing-commerce-sdk-0.83.0.tgz`.
+- Dependency: `file:vendor/shifted-clothing-commerce-sdk-0.83.0.tgz`.
+- SHA-256: `9742d49f7fb56911b43e769fce70b2a0b570ed2ae7db0e64a2777d714c8ac8d1`.
 
-`tests/boundaries.test.ts` enforces the pin/hash. `0.82.0` licenses each till computer on its own (the POS checks its key, also offline, and sends it with every call), tells too-old tills to update, and the app (now **Shifted POS**) updates itself from the server (ADR-048 in the API repo; `pnpm build:installer`); `0.81.0` lets an order paid by card, InstaPay or wallet open; `0.80.0` adds the shift length and shifts per day settings; `0.79.0` adds the role audit fixes (refused deliveries, shop activity, expenses, receiving a whole delivery, PIN approvals, a till sign-in for existing staff); `0.78.0` split refunds; `0.77.0` home page promise boxes; `0.72.0` adds the shop licence (machine code + activation key in setup, Settings → Licence, renewal banner; ADR-046 in the API repo); `0.71.0` adds cash in / out, shift numbers and the shift summary (the end-of-shift report prints), manager approvals for big discounts and returns, backups, clock out everyone, leave deductions and receipt VAT lines; `0.70.0` makes shifts per cashier and adds the business day start hour (shifts end with the business day; reports read business days); `0.69.0` supplies the till cash drawer shifts (count
+`tests/boundaries.test.ts` enforces the pin/hash. `0.83.0` saves backups on the till's own computer when the server is hosted (Settings → Backups: a folder per computer, copied at Back up now and hourly); `0.82.0` licenses each till computer on its own (the POS checks its key, also offline, and sends it with every call), tells too-old tills to update, and the app (now **Shifted POS**) updates itself from the server (ADR-048 in the API repo; `pnpm build:installer`); `0.81.0` lets an order paid by card, InstaPay or wallet open; `0.80.0` adds the shift length and shifts per day settings; `0.79.0` adds the role audit fixes (refused deliveries, shop activity, expenses, receiving a whole delivery, PIN approvals, a till sign-in for existing staff); `0.78.0` split refunds; `0.77.0` home page promise boxes; `0.72.0` adds the shop licence (machine code + activation key in setup, Settings → Licence, renewal banner; ADR-046 in the API repo); `0.71.0` adds cash in / out, shift numbers and the shift summary (the end-of-shift report prints), manager approvals for big discounts and returns, backups, clock out everyone, leave deductions and receipt VAT lines; `0.70.0` makes shifts per cashier and adds the business day start hour (shifts end with the business day; reports read business days); `0.69.0` supplies the till cash drawer shifts (count
 at the start and end of a shift, expected vs counted in Reports; see
 [current client work](docs/current-client-work.md#cash-drawer-count-per-shift-sdk-069)); `0.68.0` the storefront-control audit fixes
 (website-brand flag, product `storefrontStatus`, home-page version check, sign-up removal, sales never

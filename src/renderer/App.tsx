@@ -76,6 +76,7 @@ import { SettingsDesk } from "./settings/SettingsDesk";
 import { WebsiteDesk } from "./website/WebsiteDesk";
 import { ONLINE_ORDERS_CHANGED_EVENT } from "./website/online-orders-events";
 import { useOnlineOrdersToFulfil } from "./website/useOnlineOrdersToFulfil";
+import { useAutoBackupCopy } from "./settings/useAutoBackupCopy";
 import { OfflineDeskBanner } from "./offline/OfflineDeskBanner";
 import { DESK_OFFLINE_PROFILES } from "./offline/desk-capabilities";
 import { ReviewDesk } from "./review/ReviewDesk";
@@ -543,6 +544,11 @@ export function PosApplication({
         .catch(() => setLocalError(t("pay.reminderNotSaved")));
     };
   }, [tenantClient, t]);
+  // SDK 0.83: on a hosted server, keep this computer's backup folder up to date (settings managers only).
+  useAutoBackupCopy(
+    tenantClient,
+    syncStatus.networkOnline && visibleSections.some((item) => item.id === "settings"),
+  );
   // Website orders waiting to ship, as a sidebar badge (polled once a minute while online).
   const onlineToFulfil = useOnlineOrdersToFulfil(
     tenantClient,

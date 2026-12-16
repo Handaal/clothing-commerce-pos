@@ -20,6 +20,8 @@ import { resolveMainApiOrigin } from "./runtime-config";
 import { secureWebPreferences } from "./security";
 import { registerPrintingIpc } from "./printing/ipc";
 import { registerViewIpc } from "./view-ipc";
+import { registerLocalBackupsIpc } from "./backups/ipc";
+import { LocalBackups } from "./backups/local-backups";
 import { WindowStateStore } from "./window-state";
 
 function createWindow(rendererUrl: string): void {
@@ -122,6 +124,11 @@ if (!hasSingleInstanceLock) {
       registerCashDrawerIpc(() => offlineRuntime!.getCashDrawerStore(), rendererUrl);
       registerPosAuthIpc(() => offlineRuntime!.getUserStore(), rendererUrl);
       registerViewIpc(rendererUrl);
+      // SDK 0.83: copies of the server's backups, and the photos, in a folder on this computer.
+      registerLocalBackupsIpc(
+        new LocalBackups(app.getPath("userData"), commerceApiUrl),
+        rendererUrl,
+      );
       registerPrintingIpc(rendererUrl);
       // POS-native (pos_pin) connected session: username + PIN → server access token, cached OS-encrypted
       // in the main process. This is the connected floor login (ADR-043: the POS has no Clerk).
