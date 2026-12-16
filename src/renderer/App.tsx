@@ -98,6 +98,8 @@ import { NewBusiness } from "./setup/NewBusiness";
 import { ShopSetupScreen } from "./setup/ShopSetupScreen";
 import { useInstallationPhase } from "./setup/useInstallationPhase";
 import { LicenceBanner, LicenceGateScreen } from "./licence/LicenceGate";
+import { createLocalLicenceClient } from "./licence/local-licence";
+import { UpdateNotice, useUpdateState } from "./updates/UpdateNotice";
 import { useLicence } from "./licence/useLicence";
 import { AppShell } from "./shell/AppShell";
 import { useI18n } from "./shell/i18n";
@@ -233,8 +235,10 @@ function PosRoot() {
     }
   });
   const { phase, recheck } = useInstallationPhase(setupClient);
-  // SDK 0.72: the shop's licence. Unknown (null) while the server can't be reached.
-  const licence = useLicence(setupClient);
+  // ADR-048: this computer's own licence, checked on this computer (also offline).
+  const [licenceClient] = useState(() => createLocalLicenceClient());
+  const licence = useLicence(licenceClient);
+  const update = useUpdateState();
   // True from "create my business" until its owner has written down the recovery code.
   const [creating, setCreating] = useState(false);
   const setupTenantId = snapshot?.operator.tenantId ?? null;
@@ -256,14 +260,16 @@ function PosRoot() {
   }, [setupTenant, isManager, phase]);
 
   const operator = snapshot ? sessionOperatorToPosUser(snapshot.operator) : null;
+  // ADR-048: the server refused this POS as too old; only the update screen until it is installed.
+  if (update?.required) return <UpdateNotice state={update} />;
   if (setupClient && sessionLoaded) {
     if (phase === "checking")
       return <CenteredState title={t("setup.checkingTitle")} body={t("pos.state.restoringBody")} />;
-    // An installed shop with no valid key (for example a new computer): the activation screen, nothing else.
-    if (licence.status && !licence.status.activated && phase !== "new" && !creating)
+    // No valid key for this computer (a new till, or a new computer): the activation screen, nothing else.
+    if (licenceClient && licence.status && !licence.status.activated && !creating)
       return (
         <LicenceGateScreen
-          client={setupClient}
+          client={licenceClient}
           status={licence.status}
           onActivated={(next) => {
             licence.setStatus(next);
@@ -275,6 +281,7 @@ function PosRoot() {
       return (
         <NewBusiness
           client={setupClient}
+          licence={licenceClient}
           onSignIn={(username, pin) => {
             setCreating(true);
             return signIn(username, pin);
@@ -299,9 +306,10 @@ function PosRoot() {
   }
   return (
     <>
-      {setupClient ? (
+      <UpdateNotice state={update} />
+      {licenceClient ? (
         <LicenceBanner
-          client={setupClient}
+          client={licenceClient}
           status={licence.status}
           onActivated={(next) => licence.setStatus(next)}
         />

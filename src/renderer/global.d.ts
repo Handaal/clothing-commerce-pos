@@ -2,6 +2,8 @@ import type { ActivityBridge } from "../shared/activity";
 import type { CashDrawerBridge } from "../shared/cash-drawer";
 import type { OfflineBridge } from "../shared/offline";
 import type { PosAuthBridge } from "../shared/pos-auth";
+import type { LicenceBridge } from "../shared/licence";
+import type { UpdatesBridge } from "../shared/updates";
 import type { PrintingBridge } from "../shared/printing";
 import type { PosSessionBridge } from "../shared/pos-session";
 import type { ReturnsBridge } from "../shared/returns";
@@ -29,6 +31,8 @@ declare global {
       readonly chooseFolder?: () => Promise<string | null>;
     };
     readonly printing?: PrintingBridge;
+    readonly licence?: LicenceBridge;
+    readonly updates?: UpdatesBridge;
     readonly offline: OfflineBridge;
     readonly returns: ReturnsBridge;
     readonly sales: SalesBridge;

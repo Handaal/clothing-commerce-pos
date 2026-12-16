@@ -23,7 +23,7 @@ const EN: Dict = {
   ...WEBSITE_EN,
   ...SETUP_EN,
   ...RECEIPT_EN,
-  "app.name": "Commerce POS",
+  "app.name": "Shifted POS",
   "app.tagline": "Retail workspace",
   "nav.pos": "Point of Sale",
   "nav.orders": "Orders",
@@ -1775,7 +1775,7 @@ const EN: Dict = {
   "licence.title": "Licence",
   "licence.machineCode": "Machine code",
   "licence.machineHint":
-    "The code of the computer the system runs on. Send it to Shifted to get your activation key.",
+    "This computer's code. Send it to Shifted to get this till's activation key.",
   "licence.copy": "Copy",
   "licence.copied": "Copied",
   "licence.keyLabel": "Activation key",
@@ -1795,8 +1795,8 @@ const EN: Dict = {
   "licence.endsOn": "ends {date}",
   "licence.endedOn": "ended {date}",
   "licence.renewHint":
-    "To renew, or after moving the system to another computer, paste the new key Shifted sends you.",
-  "licence.gateTitle": "Activate this shop",
+    "To renew, paste the new key Shifted sends you. Each till computer has its own key: a new computer needs a new one.",
+  "licence.gateTitle": "Activate this computer",
   "licence.gateBody":
     "The system is not activated on this computer. Send the machine code to Shifted and paste the activation key they send back. Your data is safe and waiting.",
   "licence.bannerSoon": "Licence ends in {days} day(s)",
@@ -1807,6 +1807,17 @@ const EN: Dict = {
   "licence.renewTitleEnded": "Licence ended",
   "licence.renewBodyEnded":
     "The licence has ended, so the shop is read-only: you can look at everything but not sell or change anything. Paste a renewal key to carry on.",
+  "update.readyBanner": "Update {version} is ready: it installs when the POS is closed.",
+  "update.waitingBanner": "Update {version} is ready: it installs once every sale has been sent.",
+  "update.restartNow": "Restart now",
+  "update.requiredTitle": "This POS needs an update",
+  "update.requiredBody":
+    "The shop's server has been updated and this POS is too old for it. Your data is safe.",
+  "update.requiredReady": "The update is ready. Restart to install it.",
+  "update.requiredDownloading": "Downloading the update… {percent}%",
+  "update.requiredWaiting":
+    "The update installs once every sale made offline has been sent. Keep the POS connected.",
+  "update.requiredManual": "Ask Shifted for the new POS installer.",
   "settings.discountLimit": "Biggest instant discount staff can give alone",
   "settings.discountLimitNone": "No limit",
   "settings.discountLimitZero": "None (always ask a manager)",
@@ -2451,7 +2462,7 @@ const AR: Dict = {
   ...WEBSITE_AR,
   ...SETUP_AR,
   ...RECEIPT_AR,
-  "app.name": "نقطة البيع",
+  "app.name": "Shifted POS",
   "app.tagline": "مساحة عمل المتجر",
   "nav.pos": "نقطة البيع",
   "nav.orders": "الطلبات",
@@ -4172,8 +4183,7 @@ const AR: Dict = {
   "settings.tab.backups": "النسخ الاحتياطي والسجلات",
   "licence.title": "الترخيص",
   "licence.machineCode": "رمز الجهاز",
-  "licence.machineHint":
-    "رمز الجهاز الذي يعمل عليه النظام. أرسله إلى Shifted لتحصل على مفتاح التفعيل.",
+  "licence.machineHint": "رمز هذا الجهاز. أرسله إلى Shifted لتحصل على مفتاح تفعيل نقطة البيع هذه.",
   "licence.copy": "نسخ",
   "licence.copied": "تم النسخ",
   "licence.keyLabel": "مفتاح التفعيل",
@@ -4193,8 +4203,8 @@ const AR: Dict = {
   "licence.endsOn": "ينتهي {date}",
   "licence.endedOn": "انتهى {date}",
   "licence.renewHint":
-    "للتجديد، أو بعد نقل النظام إلى جهاز آخر، الصق المفتاح الجديد الذي ترسله Shifted.",
-  "licence.gateTitle": "تفعيل المحل",
+    "للتجديد، الصق المفتاح الجديد الذي ترسله Shifted. لكل جهاز نقطة بيع مفتاحه الخاص، والجهاز الجديد يحتاج مفتاحًا جديدًا.",
+  "licence.gateTitle": "تفعيل هذا الجهاز",
   "licence.gateBody":
     "النظام غير مفعّل على هذا الجهاز. أرسل رمز الجهاز إلى Shifted والصق مفتاح التفعيل الذي يرسلونه. بياناتك محفوظة.",
   "licence.bannerSoon": "ينتهي الترخيص خلال {days} يوم",
@@ -4205,6 +4215,16 @@ const AR: Dict = {
   "licence.renewTitleEnded": "انتهى الترخيص",
   "licence.renewBodyEnded":
     "انتهى الترخيص، فأصبح المحل للعرض فقط: يمكنك مشاهدة كل شيء دون البيع أو التعديل. الصق مفتاح التجديد للمتابعة.",
+  "update.readyBanner": "التحديث {version} جاهز: يُثبَّت عند إغلاق نقطة البيع.",
+  "update.waitingBanner": "التحديث {version} جاهز: يُثبَّت بعد إرسال كل المبيعات.",
+  "update.restartNow": "إعادة التشغيل الآن",
+  "update.requiredTitle": "نقطة البيع هذه تحتاج تحديثًا",
+  "update.requiredBody": "تم تحديث خادم المحل، ونقطة البيع هذه أقدم منه. بياناتك محفوظة.",
+  "update.requiredReady": "التحديث جاهز. أعد التشغيل لتثبيته.",
+  "update.requiredDownloading": "جارٍ تنزيل التحديث… {percent}%",
+  "update.requiredWaiting":
+    "يُثبَّت التحديث بعد إرسال كل المبيعات التي تمت دون اتصال. أبقِ نقطة البيع متصلة.",
+  "update.requiredManual": "اطلب من Shifted برنامج تثبيت نقطة البيع الجديد.",
   "settings.discountLimit": "أكبر خصم فوري يمنحه الموظف بدون موافقة",
   "settings.discountLimitNone": "بدون حد",
   "settings.discountLimitZero": "لا شيء (يطلب موافقة المدير دائمًا)",

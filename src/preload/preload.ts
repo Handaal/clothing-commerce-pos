@@ -29,6 +29,8 @@ import type {
 import type { ReturnsBridge, ReturnSession, ReturnIntent } from "../shared/returns";
 import type { ConnectedSaleIntent, ConnectedSaleSession, SalesBridge } from "../shared/sales";
 import type { PosAuthBridge, PosRosterCacheEntry } from "../shared/pos-auth";
+import type { LicenceBridge } from "../shared/licence";
+import type { UpdateState, UpdatesBridge } from "../shared/updates";
 import type { PrinterConfig, PrintingBridge } from "../shared/printing";
 import type { PosSessionBridge } from "../shared/pos-session";
 
@@ -130,6 +132,30 @@ const printingBridge: PrintingBridge = Object.freeze({
 });
 
 contextBridge.exposeInMainWorld("printing", printingBridge);
+
+// ADR-048: this computer's licence (kept in the main process; the key is checked there).
+const licenceBridge: LicenceBridge = Object.freeze({
+  status: () => ipcRenderer.invoke("licence:status"),
+  activate: (key: string) => ipcRenderer.invoke("licence:activate", key),
+  key: () => ipcRenderer.invoke("licence:key"),
+});
+
+contextBridge.exposeInMainWorld("licence", licenceBridge);
+
+// ADR-048: this POS's own updates.
+const updatesBridge: UpdatesBridge = Object.freeze({
+  getState: () => ipcRenderer.invoke("updates:get-state"),
+  installNow: () => ipcRenderer.invoke("updates:install"),
+  onChange: (listener: (state: UpdateState) => void) => {
+    const handler = (_event: unknown, state: UpdateState) => listener(state);
+    ipcRenderer.on("updates:changed", handler);
+    return () => {
+      ipcRenderer.removeListener("updates:changed", handler);
+    };
+  },
+});
+
+contextBridge.exposeInMainWorld("updates", updatesBridge);
 
 const offlineBridge: OfflineBridge = Object.freeze({
   getReadiness: () => ipcRenderer.invoke(OFFLINE_IPC_CHANNELS.readiness),

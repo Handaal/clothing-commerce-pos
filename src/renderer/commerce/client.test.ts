@@ -1,3 +1,4 @@
+import { SDK_VERSION } from "@shifted/clothing-commerce-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import { createConfiguredCommerceClient } from "./client";
@@ -42,7 +43,7 @@ describe("Commerce SDK boundary", () => {
     const bootstrapHeaders = new Headers(fetch.mock.calls[0][1]?.headers);
     expect(bootstrapHeaders.get("Authorization")).toBe("Bearer session-token");
     expect(bootstrapHeaders.get("X-Client-Type")).toBe("pos-desktop");
-    expect(bootstrapHeaders.get("X-Client-Version")).toBe("0.1.0");
+    expect(bootstrapHeaders.get("X-Client-Version")).toBe(SDK_VERSION);
     expect(bootstrapHeaders.has("X-Tenant-Id")).toBe(false);
     const tenantHeaders = new Headers(fetch.mock.calls[1][1]?.headers);
     expect(tenantHeaders.get("X-Tenant-Id")).toBe("00000000-0000-4000-8000-000000000001");

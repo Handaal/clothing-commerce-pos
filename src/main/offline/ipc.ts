@@ -347,13 +347,29 @@ export function parseReviewResolutionInput(value: unknown): ReviewResolutionInpu
   };
 }
 
-export function registerOfflineIpc(runtime: OfflineRuntime, rendererUrl: string): void {
+/** Offline actions that change the shop: refused without a good licence, as the server refuses them online. */
+const CHANGING_CHANNELS: ReadonlySet<string> = new Set([
+  OFFLINE_IPC_CHANNELS.recordPayment,
+  OFFLINE_IPC_CHANNELS.acceptCash,
+  OFFLINE_IPC_CHANNELS.addCustomer,
+  OFFLINE_IPC_CHANNELS.recordAttendance,
+  OFFLINE_IPC_CHANNELS.recordReturn,
+]);
+
+export function registerOfflineIpc(
+  runtime: OfflineRuntime,
+  rendererUrl: string,
+  licenceAllowsChanges: () => boolean = () => true,
+): void {
   const handle = <T extends unknown[], R>(
     channel: string,
     operation: (event: IpcMainInvokeEvent, ...arguments_: T) => R,
   ) => {
     ipcMain.handle(channel, (event, ...arguments_: T) => {
       assertTrustedSender(event, rendererUrl);
+      // ADR-048: after the licence's end date the till is read-only, offline too (as in Modar).
+      if (CHANGING_CHANNELS.has(channel) && !licenceAllowsChanges())
+        throw new Error("LICENSE_EXPIRED");
       return operation(event, ...arguments_);
     });
   };
