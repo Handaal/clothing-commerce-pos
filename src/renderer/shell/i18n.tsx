@@ -1849,6 +1849,22 @@ const EN: Dict = {
   "backups.failed": "Failed",
   "backups.auto": "Automatic",
   "backups.manual": "By hand",
+  "backups.hostedIntro":
+    "The server makes a full copy of the shop's data every day (when switched on) and whenever you press Back up now. This computer then keeps its own copy of the newest one, with every photo, in the folder below.",
+  "backups.serverKeep": "Copies the server keeps",
+  "backups.localTitle": "On this computer",
+  "backups.localFolder": "Backup folder on this computer",
+  "backups.localHint":
+    "Every hour while a manager is signed in, the newest backup and any new photos are copied here. The copies hold every record, so use a folder only the owner can open. A USB disk or a synced cloud folder also works.",
+  "backups.localKeep": "Copies to keep on this computer",
+  "backups.onThisPc": "saved here",
+  "backups.copied": "Backup made and saved on this computer.",
+  "backups.copiedSome":
+    "Backup saved on this computer; {count} photo(s) could not be copied and will be tried again.",
+  "backups.noLocalFolder":
+    "Backup made on the server. Choose a folder on this computer to keep a copy here too.",
+  "backups.copyFailed":
+    "Backup made on the server, but it could not be saved on this computer. It will be tried again within the hour.",
   "backups.logsTitle": "Export logs",
   "backups.logsIntro":
     "Saves one file with this till's activity of the last 14 days, its versions and anything waiting to sync. Send it to whoever looks after the system when something goes wrong. It holds no passwords or PINs.",
@@ -4256,6 +4272,21 @@ const AR: Dict = {
   "backups.failed": "فشل",
   "backups.auto": "تلقائي",
   "backups.manual": "يدوي",
+  "backups.hostedIntro":
+    "يعمل الخادم نسخة كاملة من بيانات المحل كل يوم (عند التفعيل) وكلما ضغطت «نسخ احتياطي الآن». ثم يحتفظ هذا الجهاز بنسخة من أحدثها، مع كل الصور، في المجلد أدناه.",
+  "backups.serverKeep": "عدد النسخ على الخادم",
+  "backups.localTitle": "على هذا الجهاز",
+  "backups.localFolder": "مجلد النسخ على هذا الجهاز",
+  "backups.localHint":
+    "كل ساعة أثناء دخول مدير، تُنسخ أحدث نسخة وأي صور جديدة إلى هنا. النسخ تحتوي كل السجلات، فاختر مجلدًا لا يفتحه إلا المالك. يصلح أيضًا قرص USB أو مجلد سحابي متزامن.",
+  "backups.localKeep": "عدد النسخ على هذا الجهاز",
+  "backups.onThisPc": "محفوظة هنا",
+  "backups.copied": "تم عمل النسخة الاحتياطية وحفظها على هذا الجهاز.",
+  "backups.copiedSome": "تم حفظ النسخة على هذا الجهاز؛ تعذر نسخ {count} صورة وستتم إعادة المحاولة.",
+  "backups.noLocalFolder":
+    "تم عمل النسخة على الخادم. اختر مجلدًا على هذا الجهاز للاحتفاظ بنسخة هنا أيضًا.",
+  "backups.copyFailed":
+    "تم عمل النسخة على الخادم، لكن تعذر حفظها على هذا الجهاز. ستتم إعادة المحاولة خلال ساعة.",
   "backups.logsTitle": "تصدير السجلات",
   "backups.logsIntro":
     "يحفظ ملفًا واحدًا فيه نشاط هذا الجهاز في آخر 14 يومًا وإصداراته وأي شيء ينتظر المزامنة. أرسله لمن يتابع النظام عند حدوث مشكلة. لا يحتوي كلمات مرور أو أرقام سرية.",
