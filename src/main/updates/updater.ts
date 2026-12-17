@@ -1,12 +1,18 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
 
-import { UPDATES_IPC_CHANNELS, type UpdateState } from "../../shared/updates";
+import {
+  UPDATES_IPC_CHANNELS,
+  type UpdateCheckOutcome,
+  type UpdateState,
+} from "../../shared/updates";
 import { isAllowedRendererNavigation } from "../renderer-origin";
 
-// The POS updates itself (ADR-048). A release puts the new installer and `latest.yml` in the server's
-// /updates/pos/ folder; each till checks there on start and every few hours, downloads in the background, and
-// installs when the POS is next closed, never in the middle of work, and only once every sale and change made
-// offline has been sent. The local database stays where it is across updates.
+// The POS's own updates (ADR-048 §5), the Modar way: offered, never forced. A release puts the new installer
+// and `latest.yml` in the server's /updates/pos/ folder; each till looks there on start and every few hours
+// and shows "Version X is available". Nothing is downloaded or installed until a manager presses Update, and
+// the install itself waits until every sale and change made offline has been sent. The server answers every
+// till version, so a till that is never updated keeps working. The local database stays across updates.
+// Settings → Updates also has "Check for updates" (like Modar) for a till that stays open all day.
 
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
@@ -14,7 +20,8 @@ interface UpdaterLike {
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
   setFeedURL(options: { provider: "generic"; url: string }): void;
-  checkForUpdates(): Promise<unknown>;
+  checkForUpdates(): Promise<{ isUpdateAvailable?: boolean } | null | undefined | void>;
+  downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: string, listener: (...args: never[]) => void): unknown;
 }
@@ -24,6 +31,8 @@ export interface UpdatesOptions {
   readonly rendererUrl: string;
   /** Count of offline sales and changes not yet sent to the server. */
   readonly unsentCount: () => number;
+  /** The version this till runs (app.getVersion() in the app). */
+  readonly currentVersion?: string;
   /** Tests pass a fake; the app loads electron-updater (packaged builds only). */
   readonly updater?: UpdaterLike | null;
 }
@@ -33,14 +42,18 @@ export class PosUpdates {
     status: "idle",
     version: null,
     percent: 0,
-    required: false,
     waitingForSync: false,
+    failed: false,
+    currentVersion: null,
+    lastCheckedAt: null,
   };
 
   constructor(
     private readonly options: UpdatesOptions,
     private readonly updater: UpdaterLike | null,
-  ) {}
+  ) {
+    this.state = { ...this.state, currentVersion: options.currentVersion ?? null };
+  }
 
   getState(): UpdateState {
     return this.state;
@@ -53,31 +66,41 @@ export class PosUpdates {
     }
   }
 
-  /** The server said this POS is too old. */
-  markRequired(): void {
-    if (!this.state.required) this.set({ required: true });
-    void this.check();
-  }
-
-  /** Install on quit only when nothing is waiting to be sent (the outbox survives an update anyway). */
-  refreshInstallOnQuit(): void {
-    if (!this.updater) return;
+  refreshWaitingForSync(): void {
     const waiting = this.options.unsentCount() > 0;
-    this.updater.autoInstallOnAppQuit = this.state.status === "ready" && !waiting;
     if (waiting !== this.state.waitingForSync) this.set({ waitingForSync: waiting });
   }
 
   async check(): Promise<void> {
-    if (!this.updater) return;
+    await this.checkNow();
+  }
+
+  /** Looks for a new version now and says what it found; never downloads anything. */
+  async checkNow(): Promise<UpdateCheckOutcome> {
+    if (!this.updater) return "unavailable";
+    // Once a version is downloading or downloaded, keep it; a newer one is offered after that install.
+    if (this.state.status === "downloading" || this.state.status === "ready") return "available";
     try {
-      await this.updater.checkForUpdates();
+      const result = await this.updater.checkForUpdates();
+      this.set({ lastCheckedAt: new Date().toISOString() });
+      if (this.state.status === "available") return "available";
+      return result && result.isUpdateAvailable === true ? "available" : "latest";
     } catch {
-      // Offline or no update published yet: try again later.
+      // Offline or nothing published yet: the periodic check looks again later.
+      return "offline";
     }
   }
 
+  /** The manager chose to update: download the available version. */
+  download(): boolean {
+    if (!this.updater || (this.state.status !== "available" && !this.state.failed)) return false;
+    this.set({ status: "downloading", percent: 0, failed: false });
+    this.updater.downloadUpdate().catch(() => this.set({ status: "available", failed: true }));
+    return true;
+  }
+
   installNow(): boolean {
-    this.refreshInstallOnQuit();
+    this.refreshWaitingForSync();
     if (!this.updater || this.state.status !== "ready" || this.state.waitingForSync) return false;
     this.updater.quitAndInstall(true, true);
     return true;
@@ -89,22 +112,21 @@ export class PosUpdates {
       this.set({ status: "unavailable" });
       return;
     }
-    updater.autoDownload = true;
+    updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
     updater.setFeedURL({ provider: "generic", url: `${this.options.apiOrigin}/updates/pos/` });
     updater.on("update-available", ((info: { version: string }) =>
-      this.set({ status: "downloading", version: info.version, percent: 0 })) as never);
+      this.set({ status: "available", version: info.version, failed: false })) as never);
     updater.on("download-progress", ((progress: { percent: number }) =>
       this.set({ percent: Math.round(progress.percent) })) as never);
     updater.on("update-downloaded", ((info: { version: string }) => {
       this.set({ status: "ready", version: info.version, percent: 100 });
-      this.refreshInstallOnQuit();
+      this.refreshWaitingForSync();
     }) as never);
     updater.on("error", (() => undefined) as never);
     void this.check();
     setInterval(() => void this.check(), CHECK_EVERY_MS).unref();
-    setInterval(() => this.refreshInstallOnQuit(), 60_000).unref();
-    app.on("before-quit", () => this.refreshInstallOnQuit());
+    setInterval(() => this.refreshWaitingForSync(), 60_000).unref();
   }
 }
 
@@ -117,7 +139,7 @@ function loadUpdater(): UpdaterLike | null {
 
 export function startPosUpdates(options: UpdatesOptions): PosUpdates {
   const updates = new PosUpdates(
-    options,
+    { ...options, currentVersion: options.currentVersion ?? app.getVersion() },
     options.updater === undefined ? loadUpdater() : options.updater,
   );
   const trusted = (event: Electron.IpcMainInvokeEvent) => {
@@ -130,32 +152,21 @@ export function startPosUpdates(options: UpdatesOptions): PosUpdates {
   };
   ipcMain.handle(UPDATES_IPC_CHANNELS.state, (event) => {
     trusted(event);
-    updates.refreshInstallOnQuit();
+    updates.refreshWaitingForSync();
     return updates.getState();
+  });
+  ipcMain.handle(UPDATES_IPC_CHANNELS.check, (event) => {
+    trusted(event);
+    return updates.checkNow();
+  });
+  ipcMain.handle(UPDATES_IPC_CHANNELS.download, (event) => {
+    trusted(event);
+    return updates.download();
   });
   ipcMain.handle(UPDATES_IPC_CHANNELS.install, (event) => {
     trusted(event);
     return updates.installNow();
   });
-  // A 426 on any call from the screen means "too old": the main process's own calls are watched by the
-  // fetch wrapper (see watchForUpgradeRequired).
-  session.defaultSession.webRequest.onCompleted({ urls: [`${options.apiOrigin}/*`] }, (details) => {
-    if (details.statusCode === 426) updates.markRequired();
-  });
   updates.start();
   return updates;
-}
-
-/** Wraps fetch so a 426 from the API on the main process's calls also marks the update as required. */
-export function watchForUpgradeRequired(
-  apiOrigin: string,
-  onRequired: () => void,
-  fetchImplementation: typeof globalThis.fetch,
-): typeof globalThis.fetch {
-  return async (input, init) => {
-    const response = await fetchImplementation(input, init);
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (response.status === 426 && url.startsWith(`${apiOrigin}/`)) onRequired();
-    return response;
-  };
 }

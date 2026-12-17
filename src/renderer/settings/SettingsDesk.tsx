@@ -26,6 +26,7 @@ import { OverridePasswordPanel } from "./OverridePasswordPanel";
 import type { PosAuthBridge, PosUser } from "../../shared/pos-auth";
 import { setTapSoundEnabled, tapSoundEnabled } from "../shell/tap-sound";
 import { BackupsPanel } from "./BackupsPanel";
+import { UpdatesPanel } from "../updates/UpdatesPanel";
 import { LicencePanel } from "./LicencePanel";
 
 type Tab =
@@ -35,6 +36,7 @@ type Tab =
   | "receipt"
   | "backups"
   | "licence"
+  | "updates"
   | "returns"
   | "override"
   | "appearance"
@@ -48,6 +50,7 @@ const TABS: readonly { id: Tab; labelKey: string }[] = [
   { id: "returns", labelKey: "settings.tab.returns" },
   { id: "backups", labelKey: "settings.tab.backups" },
   { id: "licence", labelKey: "licence.title" },
+  { id: "updates", labelKey: "settings.tab.updates" },
   { id: "override", labelKey: "overridePassword.title" },
   { id: "account", labelKey: "myAccount.tab" },
   { id: "appearance", labelKey: "settings.tab.appearance" },
@@ -111,6 +114,8 @@ export function SettingsDesk({
         <ReceiptPage client={client} identity={identity} onSaved={onBusinessSaved} />
       ) : activeTab === "licence" ? (
         <LicencePanel />
+      ) : activeTab === "updates" ? (
+        <UpdatesPanel />
       ) : activeTab === "backups" ? (
         <BackupsPanel client={client} />
       ) : activeTab === "returns" ? (

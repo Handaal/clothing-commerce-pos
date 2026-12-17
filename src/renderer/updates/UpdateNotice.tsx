@@ -25,52 +25,62 @@ export function useUpdateState(bridge: UpdatesBridge | undefined = window.update
 }
 
 /**
- * A quiet banner when an update is ready, and a full screen when the server says this POS is too old
- * (426 CLIENT_UPGRADE_REQUIRED): then nothing else works until the update is installed.
+ * A quiet banner offering a new version, the Modar way (ADR-048 §5): updating is never required. Only a
+ * manager sees it and decides: Update downloads it, "Restart and update" installs it. Later hides it until the
+ * POS is next opened. Work goes on normally whatever is chosen.
  */
 export function UpdateNotice({
   bridge = window.updates,
-  state: given,
+  state,
+  canUpdate,
 }: {
   bridge?: UpdatesBridge;
-  state?: UpdateState | null;
+  state: UpdateState | null;
+  /** Only a manager (the owner) chooses to update; cashiers never see the offer. */
+  canUpdate: boolean;
 }) {
   const { t } = useI18n();
-  const live = useUpdateState(given === undefined ? bridge : undefined);
-  const state = given === undefined ? live : given;
   const [busy, setBusy] = useState(false);
-  if (!state) return null;
-  const restart = () => {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (!state || !canUpdate) return null;
+  const version = state.version ?? "";
+  if (state.status === "idle" || state.status === "unavailable") return null;
+  if (state.status === "available" && dismissed === version) return null;
+  const run = (action: (bridge: UpdatesBridge) => Promise<boolean>) => {
     if (!bridge) return;
     setBusy(true);
-    void bridge.installNow().finally(() => setBusy(false));
+    void action(bridge)
+      .catch(() => false)
+      .finally(() => setBusy(false));
   };
-  const version = state.version ?? "";
-  if (state.required) {
+  const later = (
+    <button type="button" className="button button--quiet" onClick={() => setDismissed(version)}>
+      {t("update.later")}
+    </button>
+  );
+  if (state.status === "available") {
     return (
-      <main className="licence-screen" role="alertdialog" aria-labelledby="update-required-title">
-        <section className="staff-card licence-screen__card">
-          <h1 id="update-required-title">{t("update.requiredTitle")}</h1>
-          <p className="muted">{t("update.requiredBody")}</p>
-          <p>
-            {state.status === "ready"
-              ? state.waitingForSync
-                ? t("update.requiredWaiting")
-                : t("update.requiredReady")
-              : state.status === "downloading"
-                ? t("update.requiredDownloading", { percent: state.percent })
-                : t("update.requiredManual")}
-          </p>
-          {state.status === "ready" && !state.waitingForSync ? (
-            <button type="button" className="button" disabled={busy} onClick={restart}>
-              {t("update.restartNow")}
-            </button>
-          ) : null}
-        </section>
-      </main>
+      <div className="update-banner" role="status">
+        <span>{state.failed ? t("update.failed") : t("update.availableBanner", { version })}</span>
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          onClick={() => run((b) => b.download())}
+        >
+          {state.failed ? t("update.tryAgain") : t("update.update")}
+        </button>
+        {later}
+      </div>
     );
   }
-  if (state.status !== "ready") return null;
+  if (state.status === "downloading") {
+    return (
+      <div className="update-banner" role="status">
+        <span>{t("update.downloading", { version, percent: state.percent })}</span>
+      </div>
+    );
+  }
   return (
     <div className="update-banner" role="status">
       <span>
@@ -79,7 +89,12 @@ export function UpdateNotice({
           : t("update.readyBanner", { version })}
       </span>
       {state.waitingForSync ? null : (
-        <button type="button" className="button button--quiet" disabled={busy} onClick={restart}>
+        <button
+          type="button"
+          className="button button--quiet"
+          disabled={busy}
+          onClick={() => run((b) => b.installNow())}
+        >
           {t("update.restartNow")}
         </button>
       )}

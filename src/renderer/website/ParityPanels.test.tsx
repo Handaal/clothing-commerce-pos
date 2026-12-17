@@ -239,6 +239,8 @@ describe("PhotosPanel", () => {
         ],
         pageInfo: { hasMore: false, nextCursor: null },
       })),
+      // No colours on this product: the photo colour picker stays hidden.
+      getProduct: vi.fn(async () => ({ options: [], variants: [], prices: [] })),
       listProductMedia: vi.fn(async () => ({ media: [photo(M1, true, 0), photo(M2, false, 1)] })),
       createProductMediaUploadIntent: vi.fn(),
       registerProductMedia: vi.fn(),
@@ -250,6 +252,7 @@ describe("PhotosPanel", () => {
     fireEvent.click(await screen.findByTestId(`website-photos-product-${PROD}`));
     await screen.findByTestId(`website-photo-${M1}`);
     expect(screen.queryByTestId(`website-photo-main-${M1}`)).toBeNull();
+    expect(screen.queryByTestId(`website-photo-colour-${M1}`)).toBeNull();
     fireEvent.click(screen.getByTestId(`website-photo-main-${M2}`));
     await waitFor(() =>
       expect(client.updateProductMedia).toHaveBeenCalledWith(
@@ -287,6 +290,113 @@ describe("PhotosPanel", () => {
     fireEvent.click(screen.getByTestId("website-photos-close"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByTestId(`website-photos-product-${PROD}`)).toBeTruthy();
+  });
+
+  it("gives a photo one colour (any size of it) and back to every colour", async () => {
+    const tagged = { id: M1, variantId: null as string | null };
+    const client = {
+      listProducts: vi.fn(async () => ({
+        items: [
+          { id: PROD, name: "Wool Jacket", styleCode: "WJ", status: "active", brandId: BRAND },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      })),
+      getProduct: vi.fn(async () => ({
+        product: {
+          id: PROD,
+          name: "Wool Jacket",
+          styleCode: "WJ",
+          status: "active",
+          brandId: BRAND,
+        },
+        options: [
+          {
+            id: "opt-size",
+            name: "Size",
+            values: [
+              { id: "v-m", value: "M", position: 0 },
+              { id: "v-l", value: "L", position: 1 },
+            ],
+          },
+          {
+            id: "opt-colour",
+            name: "Colour",
+            values: [
+              { id: "v-black", value: "Black", position: 0 },
+              { id: "v-camel", value: "Camel", position: 1 },
+            ],
+          },
+        ],
+        variants: [
+          {
+            id: "black-m",
+            sku: "WJ-BLACK-M",
+            status: "active",
+            optionValues: [
+              { optionId: "opt-size", valueId: "v-m" },
+              { optionId: "opt-colour", valueId: "v-black" },
+            ],
+          },
+          {
+            id: "camel-l",
+            sku: "WJ-CAMEL-L",
+            status: "active",
+            optionValues: [
+              { optionId: "opt-size", valueId: "v-l" },
+              { optionId: "opt-colour", valueId: "v-camel" },
+            ],
+          },
+        ],
+        prices: [],
+      })),
+      listProductMedia: vi.fn(async () => ({
+        media: [
+          {
+            id: M1,
+            variantId: tagged.variantId,
+            bucket: "product-media",
+            path: "t/p/front.webp",
+            altText: null,
+            position: 0,
+            isPrimary: true,
+          },
+        ],
+      })),
+      createProductMediaUploadIntent: vi.fn(),
+      registerProductMedia: vi.fn(),
+      updateProductMedia: vi.fn(async (input: { variantId?: string | null }) => {
+        tagged.variantId = input.variantId ?? null;
+        return { mediaId: M1, isPrimary: true, altText: null, variantId: tagged.variantId };
+      }),
+      reorderProductMedia: vi.fn(),
+      archiveProductMedia: vi.fn(),
+    };
+    wrap(<PhotosPanel client={client as unknown as PhotosClient} />);
+    fireEvent.click(await screen.findByTestId(`website-photos-product-${PROD}`));
+    const picker = (await screen.findByTestId(`website-photo-colour-${M1}`)) as HTMLSelectElement;
+    expect(picker.value).toBe("");
+    expect([...picker.options].map((o) => o.textContent)).toEqual([
+      "All colours",
+      "Black",
+      "Camel",
+    ]);
+    fireEvent.change(picker, { target: { value: "Camel" } });
+    await waitFor(() =>
+      expect(client.updateProductMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ productId: PROD, mediaId: M1, variantId: "camel-l" }),
+      ),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId(`website-photo-colour-${M1}`) as HTMLSelectElement).value).toBe(
+        "Camel",
+      ),
+    );
+    fireEvent.change(screen.getByTestId(`website-photo-colour-${M1}`), { target: { value: "" } });
+    await waitFor(() =>
+      expect(client.updateProductMedia).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mediaId: M1, variantId: null }),
+      ),
+    );
   });
 });
 

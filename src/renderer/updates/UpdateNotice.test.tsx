@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { UpdateState } from "../../shared/updates";
+import type { UpdateState, UpdatesBridge } from "../../shared/updates";
 import { I18nProvider } from "../shell/i18n";
 import { UpdateNotice } from "./UpdateNotice";
 
@@ -10,33 +10,59 @@ const base: UpdateState = {
   status: "idle",
   version: null,
   percent: 0,
-  required: false,
   waitingForSync: false,
+  failed: false,
 };
-const show = (state: UpdateState) =>
+const bridge = (): UpdatesBridge => ({
+  getState: vi.fn(async () => base),
+  checkNow: vi.fn(async () => "latest" as const),
+  download: vi.fn(async () => true),
+  installNow: vi.fn(async () => true),
+  onChange: () => () => undefined,
+});
+const show = (state: UpdateState, canUpdate = true, updates = bridge()) => {
   render(
     <I18nProvider>
-      <UpdateNotice state={state} />
+      <UpdateNotice state={state} canUpdate={canUpdate} bridge={updates} />
     </I18nProvider>,
   );
+  return updates;
+};
 
 afterEach(cleanup);
 
 describe("update notice", () => {
-  it("shows nothing until an update is ready", () => {
-    const { container } = show(base);
-    expect(container.textContent).toBe("");
+  it("shows nothing when there is no new version", () => {
+    show(base);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("offers a restart when ready, and waits for unsent sales", () => {
-    show({ ...base, status: "ready", version: "0.2.0" });
-    expect(screen.getByRole("status").textContent).toContain("0.2.0");
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+  it("offers a new version to a manager, who chooses to download it", () => {
+    const updates = show({ ...base, status: "available", version: "1.0.3" });
+    expect(screen.getByRole("status").textContent).toContain("1.0.3");
+    expect(updates.download).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(updates.download).toHaveBeenCalledTimes(1);
   });
 
-  it("takes over the screen when the server says this POS is too old", () => {
-    show({ ...base, required: true, status: "downloading", percent: 40 });
-    expect(screen.getByRole("alertdialog").textContent).toContain("40%");
-    expect(screen.queryByRole("button")).toBeNull();
+  it("can be put off with Later, and never blocks the screen", () => {
+    show({ ...base, status: "available", version: "1.0.3" });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("is never shown to a cashier", () => {
+    show({ ...base, status: "available", version: "1.0.3" }, false);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("installs only on Restart and update, and waits for unsent sales", () => {
+    const updates = show({ ...base, status: "ready", version: "1.0.3" });
+    fireEvent.click(screen.getByRole("button", { name: "Restart and update" }));
+    expect(updates.installNow).toHaveBeenCalledTimes(1);
+    cleanup();
+    show({ ...base, status: "ready", version: "1.0.3", waitingForSync: true });
+    expect(screen.queryByRole("button", { name: "Restart and update" })).toBeNull();
   });
 });

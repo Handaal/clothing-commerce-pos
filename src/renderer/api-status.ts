@@ -1,6 +1,6 @@
 import { createCommerceClient } from "@shifted/clothing-commerce-sdk";
 
-import { commerceApiBaseUrl } from "./config";
+import { commerceApiBaseUrl, POS_CLIENT } from "./config";
 
 export type ConnectionStatus = "connected" | "unavailable";
 
@@ -15,7 +15,7 @@ export async function checkApiStatus({
 }: CheckApiStatusOptions = {}): Promise<ConnectionStatus> {
   const client = createCommerceClient({
     baseUrl,
-    client: { type: "pos-desktop", version: "0.1.0" },
+    client: POS_CLIENT,
     fetch,
   });
 

@@ -876,6 +876,58 @@ h3 {
 .pin-login__display--error {
   border-color: var(--bad);
 }
+.pin-login__forgot {
+  align-self: center;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* ADR-049 Forgot PIN: the three ways back in, and the fields of each. */
+.forgot-pin__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.forgot-pin__option span {
+  color: var(--text-faint);
+  font-size: 0.9rem;
+}
+.forgot-pin__option:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.forgot-pin__option:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.forgot-pin__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+.forgot-pin__key {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+.forgot-pin__code {
+  padding: 1rem 0.5rem;
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.forgot-pin__check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .pin-login__placeholder {
   color: var(--text-faint);
   font-size: 1rem;
@@ -2954,6 +3006,27 @@ h3 {
 }
 .pay-quick-cash__button--exact {
   flex-basis: 100%;
+}
+/* "Not paid" (لم يدفع): an installment with nothing paid now. */
+.pay-quick-cash__button--not-paid {
+  flex-basis: 100%;
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+.pay-not-paid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md, 0.6rem);
+  background: var(--warn-bg);
+}
+.pay-not-paid span {
+  flex: 1 1 14rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
 }
 .pay-quick-cash__button--active {
   border-color: var(--primary);
@@ -8977,4 +9050,170 @@ body:has(.save-bar--page) .toast-viewport {
   color: var(--text, #111);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
   font-weight: 600;
+}
+
+/* Inventory bulk actions (owner request 2026-12-17): tick rows, then print labels / archive at once. */
+.staff-table .stock-select {
+  width: 2.25rem;
+  padding-inline-end: 0;
+}
+.stock-select input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.bulk-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.bulk-bar > strong {
+  margin-inline-end: auto;
+}
+.bulk-bar__danger {
+  color: var(--danger-text);
+}
+.barcode-label-list {
+  max-height: 45vh;
+  overflow: auto;
+}
+.suppliers-print-labels {
+  align-self: flex-start;
+  margin-top: 0.75rem;
+}
+
+/* One product, many colours × sizes (owner request 2026-12-17). */
+.colour-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.colour-grid__chips,
+.colour-grid__sizes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.colour-grid__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.colour-grid__remove {
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.colour-grid__add input {
+  width: 9rem;
+}
+.colour-grid__size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm, 6px);
+}
+.colour-grid__hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.colour-grid__table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+}
+.colour-grid__table th,
+.colour-grid__table td {
+  padding: 0.3rem;
+  text-align: center;
+  white-space: nowrap;
+}
+.colour-grid__table tbody th {
+  text-align: start;
+  font-weight: 600;
+}
+.colour-grid__table input {
+  width: 3.6rem;
+  text-align: center;
+}
+.colour-grid__exists {
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+/* Settings → Updates: this till's version and when it last looked for one. */
+.updates-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.updates-facts dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.updates-facts dd {
+  margin: 2px 0 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  justify-content: flex-start;
+}
+.updates-actions .button {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+}
+
+/* Cash in / out: common reasons as chips, and the staff advance (سلفة) picker. */
+.cash-move-reasons,
+.cash-advance-staff__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cash-advance-staff {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.cash-advance-staff__label {
+  font-weight: 700;
+}
+.cash-advance-staff__list {
+  max-height: 180px;
+  overflow-y: auto;
+}
+.cash-advance-pill {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }

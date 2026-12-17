@@ -36,7 +36,7 @@ import { classifyCommerceError, type CommerceErrorView } from "./commerce/errors
 import { currencySymbol, formatMoney, parseMajorToMinor } from "./money";
 import { CatalogBrowser } from "./pos/CatalogBrowser";
 import { VariantDialog } from "./pos/VariantDialog";
-import { PayModal, type SaleCustomer, type SaleTender } from "./checkout/PayModal";
+import { PayModal, type PayDraft, type SaleCustomer, type SaleTender } from "./checkout/PayModal";
 import { QuoteController, type QuoteState } from "./promotions/quote";
 import { OfflineCashier, syncLabel, waitingSyncCount } from "./offline/cashier";
 import { OfflineRunwayNote } from "./offline/OfflineRunwayNote";
@@ -85,6 +85,7 @@ import { ReturnDesk } from "./returns/ReturnDesk";
 import type { CashDrawerBridge } from "../shared/cash-drawer";
 import type { ReturnsBridge } from "../shared/returns";
 import { OfflineStaffPinSignIn } from "./auth/OfflineStaffPinSignIn";
+import type { PinRecoveryClient } from "./auth/ForgotPin";
 import { LocalLogin } from "./auth/LocalLogin";
 import { capabilitiesForOperator } from "./auth/posCapabilities";
 import { refreshRosterCache } from "./auth/rosterCache";
@@ -150,6 +151,8 @@ interface PosApplicationProps {
   onSignIn?: (username: string, pin: string) => Promise<PosSessionLoginResult>;
   /** The business exists but its one-time setup isn't finished: the sign-in screen says who should continue. */
   setupUnfinished?: boolean;
+  /** ADR-049: public API calls for "Forgot your PIN?" on the sign-in screen. */
+  pinRecovery?: PinRecoveryClient;
 }
 
 type LoadPhase = "idle" | "loading" | "ready" | "choosing" | "empty" | "error";
@@ -261,8 +264,6 @@ function PosRoot() {
   }, [setupTenant, isManager, phase]);
 
   const operator = snapshot ? sessionOperatorToPosUser(snapshot.operator) : null;
-  // ADR-048: the server refused this POS as too old; only the update screen until it is installed.
-  if (update?.required) return <UpdateNotice state={update} />;
   if (setupClient && sessionLoaded) {
     if (phase === "checking")
       return <CenteredState title={t("setup.checkingTitle")} body={t("pos.state.restoringBody")} />;
@@ -307,7 +308,7 @@ function PosRoot() {
   }
   return (
     <>
-      <UpdateNotice state={update} />
+      <UpdateNotice state={update} canUpdate={isManager} />
       {licenceClient ? (
         <LicenceBanner
           client={licenceClient}
@@ -329,6 +330,7 @@ function PosRoot() {
         sessionOperator={operator}
         onSignIn={signIn}
         setupUnfinished={phase === "in_progress"}
+        pinRecovery={setupClient ?? undefined}
       />
     </>
   );
@@ -347,6 +349,7 @@ export function PosApplication({
   sessionOperator = null,
   onSignIn,
   setupUnfinished = false,
+  pinRecovery,
 }: PosApplicationProps) {
   const { t, locale } = useI18n();
   const tokenRef = useRef(auth.getToken);
@@ -414,6 +417,9 @@ export function PosApplication({
   const [branchIdentities, setBranchIdentities] = useState<Record<string, BranchIdentity>>({});
   // The customer of the sale just submitted, for its receipt (the sale response does not name them).
   const [saleCustomerName, setSaleCustomerName] = useState<string | null>(null);
+  // The customer details typed on the payment screen, kept while the sale is open (owner request
+  // 2026-12-17: closing the screen to add an item must not lose them). Cleared with the sale.
+  const [payDraft, setPayDraft] = useState<PayDraft | undefined>(undefined);
   const [registers, setRegisters] = useState<readonly PosRegister[]>([]);
   const [registerId, setRegisterId] = useState<string | null>(null);
   const [contextError, setContextError] = useState<CommerceErrorView | null>(null);
@@ -707,6 +713,7 @@ export function PosApplication({
     setPriceConfirmationRequired(false);
     setPriceChangedTotal(null);
     setPriceRefreshPending(false);
+    setPayDraft(undefined);
   }, [executor, quoteController]);
 
   // Finishing the receipt is the explicit acknowledgement point: it durably records that the cashier
@@ -1259,13 +1266,18 @@ export function PosApplication({
     executor.submit({
       registerId: register.registerId,
       expectedTotalMinor: netMinor,
-      tenders: tenders.map((tender) => ({
-        method: tender.method,
-        amountMinor: tender.amountMinor,
-        ...(tender.cashReceivedMinor !== undefined
-          ? { cashReceivedMinor: tender.cashReceivedMinor }
-          : {}),
-      })),
+      // "Not paid" installment: nothing is taken now, so no tenders and cash received 0 (SDK 0.84).
+      ...(tenders.length === 0
+        ? { cashReceivedMinor: 0 }
+        : {
+            tenders: tenders.map((tender) => ({
+              method: tender.method,
+              amountMinor: tender.amountMinor,
+              ...(tender.cashReceivedMinor !== undefined
+                ? { cashReceivedMinor: tender.cashReceivedMinor }
+                : {}),
+            })),
+          }),
       lines: cart.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
       ...(appliedCode ? { promotionCode: appliedCode } : {}),
       ...(manualDiscount ? { manualDiscount } : {}),
@@ -1394,6 +1406,7 @@ export function PosApplication({
             onSignIn={onSignIn ?? (async () => ({ ok: false, reason: "ERROR" }))}
             offlineBridge={offlineLoginReady ? offlineBridge : undefined}
             onOfflineSignedIn={setOfflineOperator}
+            pinRecovery={pinRecovery}
           />
         </section>
       </main>
@@ -2391,6 +2404,8 @@ export function PosApplication({
               submitting={submitting}
               onConfirm={completeSale}
               onCancel={() => setPayOpen(false)}
+              draft={payDraft}
+              onDraftChange={setPayDraft}
               lookupCustomer={(phone) =>
                 tenantClient.lookupCustomerByPhone(phone).then((result) => result.customer)
               }

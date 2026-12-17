@@ -7,11 +7,14 @@ import { BUSINESS_CURRENCY, parseMajorToMinor } from "../money";
 import { useI18n } from "../shell/i18n";
 import { Select } from "../shell/Select";
 import { useModalA11y } from "../shell/useModalA11y";
+import { ColourSizeGrid } from "./ColourSizeGrid";
+import { planGridVariants } from "./colour-size-grid";
 
 // Mirrors the elder POS "Add product" modal, adapted to the new API's create→variant→price→receive
-// pipeline. The cashier names the product, picks a brand and a single selling price, then toggles the
-// sizes they stock and types the opening quantity for each. A product with no sizes falls back to one
-// "Standard" variant. Everything is created active and the opening stock is received into the chosen
+// pipeline. The cashier names the product, picks a brand and a single selling price, ticks the sizes,
+// adds the colours, and types the opening quantity for each colour × size (owner request 2026-12-17: one
+// jacket in three colours is ONE product, one website card). No sizes and no colours = one item.
+// Everything is created active and the opening stock is received into the chosen
 // location so the item is immediately sellable at the register.
 
 const APPAREL_SIZES = ["XS", "S", "M", "L", "XL", "XXL", "XXXL"];
@@ -83,15 +86,15 @@ export function AddProductModal({
   const [styleCode, setStyleCode] = useState("");
   const [price, setPrice] = useState("");
   const [cost, setCost] = useState("");
-  const [colour, setColour] = useState("");
+  const [colours, setColours] = useState<string[]>([]);
   const [locationId, setLocationId] = useState(defaultLocationId ?? "");
   const [publish, setPublish] = useState(false);
 
   const [apparel, setApparel] = useState(APPAREL_SIZES);
   const [shoes, setShoes] = useState(SHOE_SIZES);
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
-  const [qty, setQty] = useState<Record<string, string>>({});
-  const [standardQty, setStandardQty] = useState("");
+  // Opening quantity per colour × size cell (see cellKey).
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [customSize, setCustomSize] = useState("");
 
   const [busy, setBusy] = useState(false);
@@ -257,16 +260,17 @@ export function AddProductModal({
     () => [...apparel, ...shoes].filter((size) => enabled[size]),
     [apparel, shoes, enabled],
   );
-  const hasVariants = chosenSizes.length > 0;
-  const totalUnits = hasVariants
-    ? chosenSizes.reduce((sum, size) => sum + (parseInt(qty[size] ?? "", 10) || 0), 0)
-    : parseInt(standardQty, 10) || 0;
-
   const skuBase = token(styleCode) || token(name) || "ITEM";
+  const planned = planGridVariants({
+    base: skuBase,
+    colours,
+    sizes: chosenSizes,
+    quantities,
+  });
+  const totalUnits = planned.reduce((sum, variant) => sum + variant.quantity, 0);
 
   function toggle(size: string) {
     setEnabled((current) => ({ ...current, [size]: !current[size] }));
-    setQty((current) => ({ ...current, [size]: current[size] ?? "0" }));
   }
 
   function addCustomSize() {
@@ -277,7 +281,6 @@ export function AddProductModal({
     const setColumn = isShoe ? setShoes : setApparel;
     if (!column.some((s) => s.toUpperCase() === size)) setColumn([...column, size]);
     setEnabled((current) => ({ ...current, [size]: true }));
-    setQty((current) => ({ ...current, [size]: current[size] ?? "0" }));
     setCustomSize("");
   }
 
@@ -292,31 +295,14 @@ export function AddProductModal({
     if (cost.trim() !== "" && (costMinor === null || costMinor < 0)) {
       return setError(t("inventory.add.err.price"));
     }
-    if (!hasVariants && (parseInt(standardQty, 10) || 0) < 0) {
-      return setError(t("inventory.err.qtyPositive"));
-    }
+    const badQuantity = Object.values(quantities).some(
+      (value) => value.trim() !== "" && !/^\d+$/.test(value.trim()),
+    );
+    if (badQuantity) return setError(t("inventory.err.qtyPositive"));
     if (totalUnits > 0 && locationId === "") return setError(t("inventory.add.err.location"));
 
-    const colourName = colour.trim();
-    const colourSku = colourName ? `-${token(colourName) || "COLOUR"}` : "";
-    const optionsFor = (size: string | null) => [
-      ...(size ? [{ name: "Size", value: size }] : []),
-      ...(colourName ? [{ name: "Colour", value: colourName }] : []),
-    ];
-    // Each selected size (or a single "Standard") becomes one variant with its opening stock.
-    const variants = hasVariants
-      ? chosenSizes.map((size) => ({
-          label: size,
-          sku: `${skuBase}${colourSku}-${token(size)}`,
-          quantity: Math.max(0, parseInt(qty[size] ?? "0", 10) || 0),
-        }))
-      : [
-          {
-            label: null,
-            sku: `${skuBase}${colourSku}`,
-            quantity: Math.max(0, parseInt(standardQty, 10) || 0),
-          },
-        ];
+    // Each colour × size (or a single item) becomes one variant with its opening stock.
+    const variants = planned;
 
     setBusy(true);
     try {
@@ -341,18 +327,15 @@ export function AddProductModal({
 
       for (const variant of variants) {
         setProgress(t("inventory.add.progress.variant", { sku: variant.sku }));
-        // Each size must carry a real "Size" option value. A variant created with no options gets the
-        // product's single "default" option signature, so a second size would collide with the first
+        // Each size/colour must carry real option values. A variant created with no options gets the
+        // product's single "default" option signature, so a second one would collide with the first
         // (unique per product) and the whole creation would fail.
         const createdVariant = await client.createVariant({
           idempotencyKey: crypto.randomUUID(),
           productId,
           sku: variant.sku,
-          ...(optionsFor(variant.label).length > 0
-            ? {
-                displayName: [variant.label, colourName].filter(Boolean).join(" / "),
-                options: optionsFor(variant.label),
-              }
+          ...(variant.options.length > 0
+            ? { displayName: variant.displayName ?? variant.sku, options: variant.options }
             : {}),
         });
         await client.setVariantPrice({
@@ -593,16 +576,6 @@ export function AddProductModal({
             />
           </label>
 
-          <label className="field">
-            {t("inventory.add.colour")}
-            <input
-              value={colour}
-              maxLength={60}
-              placeholder={t("inventory.add.colourExample")}
-              onChange={(e) => setColour(e.target.value)}
-            />
-          </label>
-
           <p className="field__label">{t("inventory.add.sizes")}</p>
           <div className="add-product-sizes">
             {columns.map((column) => (
@@ -618,17 +591,6 @@ export function AddProductModal({
                       />
                       <span>{size}</span>
                     </label>
-                    {enabled[size] ? (
-                      <input
-                        className="add-product-size-qty"
-                        inputMode="numeric"
-                        aria-label={t("inventory.add.qtyFor", { size })}
-                        value={qty[size] ?? "0"}
-                        onChange={(e) => setQty((c) => ({ ...c, [size]: e.target.value }))}
-                      />
-                    ) : (
-                      <span />
-                    )}
                   </div>
                 ))}
               </div>
@@ -652,19 +614,14 @@ export function AddProductModal({
             </button>
           </div>
 
-          {!hasVariants ? (
-            <label className="field">
-              {t("inventory.add.standardQty")}
-              <input
-                inputMode="numeric"
-                placeholder="0"
-                value={standardQty}
-                onChange={(e) => setStandardQty(e.target.value)}
-              />
-            </label>
-          ) : (
-            <p className="muted">{t("inventory.add.totalUnits", { count: totalUnits })}</p>
-          )}
+          <ColourSizeGrid
+            colours={colours}
+            onColoursChange={setColours}
+            sizes={chosenSizes}
+            quantities={quantities}
+            onQuantityChange={(key, value) => setQuantities((c) => ({ ...c, [key]: value }))}
+            disabled={busy}
+          />
 
           <label className="add-product-publish">
             <input

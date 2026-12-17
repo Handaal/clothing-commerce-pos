@@ -79,6 +79,9 @@ export interface LocalCashMovement {
   readonly occurredAt: string;
   readonly operatorMembershipId: string | null;
   readonly operatorName: string;
+  /** SDK 0.86: a staff advance (سلفة) for this staff member; null for every other move. */
+  readonly advanceMembershipId: string | null;
+  readonly advanceName: string | null;
   readonly syncedAt: string | null;
   readonly lastSyncError: string | null;
 }
@@ -91,6 +94,9 @@ export interface RecordCashMovementInput {
   readonly reason: string;
   readonly operatorMembershipId: string | null;
   readonly operatorName: string;
+  /** SDK 0.86: a staff advance (سلفة): who got the cash ("out") or handed it back ("in"). */
+  readonly advanceMembershipId?: string | null;
+  readonly advanceName?: string | null;
 }
 
 export interface CashDrawerBridge {

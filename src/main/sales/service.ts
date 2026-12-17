@@ -98,7 +98,7 @@ export class ConnectedSaleService implements SalesBridge {
     return sdk
       .createCommerceClient({
         baseUrl: this.apiBaseUrl,
-        client: { type: "pos-desktop", version: "0.1.0" },
+        client: { type: "pos-desktop", version: sdk.SDK_VERSION },
         getToken: () => session.accessToken,
       })
       .withTenant(session.tenantId);

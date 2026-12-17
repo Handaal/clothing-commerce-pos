@@ -25,6 +25,7 @@ import { cachedReceiptIdentity, receiptDesignOf } from "../pos/receipt-identity"
 import { composeShiftReport } from "../receipt/compose";
 import { usePrintReceipt } from "../receipt/print";
 import { BlocksPaper } from "../receipt/ReceiptPaper";
+import { loadAdvanceStaff, type AdvanceStaff } from "./advance-staff";
 import { adoptServerShift, serverView, syncCashDrawer } from "./sync";
 
 // The cashier's cash drawer count. A shift belongs to the signed-in cashier (like the Modar cafe POS):
@@ -322,6 +323,7 @@ export function CashDrawerGate({
           currency={currency}
           operator={operator}
           money={money}
+          loadStaff={() => loadAdvanceStaff(client, shift.registerId, online)}
           onSaved={sync}
           onClose={() => setMoving(false)}
         />
@@ -736,13 +738,18 @@ const MOVE_REASONS: Record<CashMovementKind, readonly string[]> = {
   out: ["drawer.move.reason.expense", "drawer.move.reason.bank", "drawer.move.reason.supplier"],
 };
 
-/** Cash in / cash out during the shift (like Modar's Cash In / Cash Out), saved on the till first. */
-function CashMoveDialog({
+/**
+ * Cash in / cash out during the shift (like Modar's Cash In / Cash Out), saved on the till first. Common
+ * reasons are chips (themed, unlike the browser's own suggestion list). Cash out can be a staff advance
+ * (سلفة, SDK 0.86): pick the person and the server deducts the amount from their pay for that period.
+ */
+export function CashMoveDialog({
   bridge,
   shift,
   currency,
   operator,
   money,
+  loadStaff,
   onSaved,
   onClose,
 }: {
@@ -751,6 +758,8 @@ function CashMoveDialog({
   currency: string;
   operator: CashDrawerOperator;
   money: (minor: number) => string;
+  /** Who can get an advance: the till's list, or the copy kept on this till when offline. */
+  loadStaff: () => Promise<{ staff: AdvanceStaff[]; fromCache: boolean }>;
   /** Sends the saved move on; resolves when the server has answered (or there is no connection). */
   onSaved: () => Promise<void>;
   onClose: () => void;
@@ -759,6 +768,12 @@ function CashMoveDialog({
   const [kind, setKind] = useState<CashMovementKind>("out");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
+  // Staff advance: the person picked (null until chosen); `advance` is true while that option is on.
+  const [advance, setAdvance] = useState(false);
+  const [advanceFor, setAdvanceFor] = useState<AdvanceStaff | null>(null);
+  const [staff, setStaff] = useState<AdvanceStaff[] | null>(null);
+  const [staffFromCache, setStaffFromCache] = useState(false);
+  const [staffQuery, setStaffQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [moves, setMoves] = useState<readonly LocalCashMovement[]>([]);
@@ -780,10 +795,43 @@ function CashMoveDialog({
     void load();
   }, [load]);
 
+  function chooseAdvance() {
+    setAdvance(true);
+    setAdvanceFor(null);
+    setError(null);
+    if (staff === null) {
+      void loadStaff()
+        .then((result) => {
+          setStaff(result.staff);
+          setStaffFromCache(result.fromCache);
+        })
+        .catch(() => setStaff([]));
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (minor === null || minor < 1) {
       setError(t("drawer.invalidAmount"));
+      return;
+    }
+    if (advance) {
+      if (!advanceFor) {
+        setError(t("drawer.advance.pickStaff"));
+        return;
+      }
+      const note = reason.trim();
+      const advanceReason = (
+        note
+          ? t("drawer.advance.reasonWithNote", { name: advanceFor.name, note })
+          : t("drawer.advance.reason", { name: advanceFor.name })
+      ).slice(0, 200);
+      if (await record("out", minor, advanceReason, advanceFor)) {
+        setAmount("");
+        setReason("");
+        setAdvance(false);
+        setAdvanceFor(null);
+      }
       return;
     }
     if (!reason.trim()) {
@@ -800,6 +848,7 @@ function CashMoveDialog({
     moveKind: CashMovementKind,
     amountMinor: number,
     moveReason: string,
+    advanceTo: AdvanceStaff | null = null,
   ): Promise<boolean> {
     setBusy(true);
     setError(null);
@@ -813,6 +862,9 @@ function CashMoveDialog({
         reason: moveReason,
         operatorMembershipId: operator.membershipId,
         operatorName: operator.name,
+        ...(advanceTo
+          ? { advanceMembershipId: advanceTo.membershipId, advanceName: advanceTo.name }
+          : {}),
       });
       await onSaved();
       const latest = await bridge.movements(shift.id).catch(() => []);
@@ -864,14 +916,24 @@ function CashMoveDialog({
               role="radio"
               aria-checked={kind === value}
               className={`category-chip${kind === value ? " category-chip--active" : ""}`}
-              onClick={() => setKind(value)}
+              onClick={() => {
+                setKind(value);
+                if (value === "in") {
+                  setAdvance(false);
+                  setAdvanceFor(null);
+                }
+              }}
             >
               {value === "in" ? t("drawer.move.in") : t("drawer.move.out")}
             </button>
           ))}
         </div>
         <p className="insight-hint">
-          {kind === "in" ? t("drawer.move.inHint") : t("drawer.move.outHint")}
+          {advance
+            ? t("drawer.advance.hint")
+            : kind === "in"
+              ? t("drawer.move.inHint")
+              : t("drawer.move.outHint")}
         </p>
         <label className="field">
           <span>{t("drawer.move.amount", { symbol: currencySymbol(currency, locale) })}</span>
@@ -887,20 +949,94 @@ function CashMoveDialog({
             }}
           />
         </label>
+        <div className="cash-move-reasons" role="group" aria-label={t("drawer.move.quickReasons")}>
+          {MOVE_REASONS[kind].map((key) => (
+            <button
+              key={key}
+              type="button"
+              className={`category-chip${!advance && reason === t(key) ? " category-chip--active" : ""}`}
+              disabled={busy}
+              onClick={() => {
+                setAdvance(false);
+                setAdvanceFor(null);
+                setReason(t(key));
+              }}
+            >
+              {t(key)}
+            </button>
+          ))}
+          {kind === "out" ? (
+            <button
+              type="button"
+              className={`category-chip${advance ? " category-chip--active" : ""}`}
+              aria-pressed={advance}
+              disabled={busy}
+              data-testid="cash-move-advance"
+              onClick={chooseAdvance}
+            >
+              {t("drawer.advance.option")}
+            </button>
+          ) : null}
+        </div>
+        {advance ? (
+          <div className="cash-advance-staff" data-testid="cash-advance-staff">
+            <span className="cash-advance-staff__label">{t("drawer.advance.who")}</span>
+            {staff === null ? (
+              <p className="muted">{t("drawer.advance.loading")}</p>
+            ) : staff.length === 0 ? (
+              <p className="notice notice--warning">{t("drawer.advance.noStaff")}</p>
+            ) : (
+              <>
+                {staff.length > 6 ? (
+                  <input
+                    className="search-input"
+                    placeholder={t("drawer.advance.search")}
+                    aria-label={t("drawer.advance.search")}
+                    value={staffQuery}
+                    onChange={(event) => setStaffQuery(event.target.value)}
+                  />
+                ) : null}
+                <div
+                  className="cash-advance-staff__list"
+                  role="radiogroup"
+                  aria-label={t("drawer.advance.who")}
+                >
+                  {staff
+                    .filter((person) =>
+                      person.name.toLowerCase().includes(staffQuery.trim().toLowerCase()),
+                    )
+                    .map((person) => (
+                      <button
+                        key={person.membershipId}
+                        type="button"
+                        role="radio"
+                        aria-checked={advanceFor?.membershipId === person.membershipId}
+                        className={`category-chip${advanceFor?.membershipId === person.membershipId ? " category-chip--active" : ""}`}
+                        disabled={busy}
+                        data-testid={`cash-advance-${person.membershipId}`}
+                        onClick={() => {
+                          setAdvanceFor(person);
+                          setError(null);
+                        }}
+                      >
+                        {person.name}
+                      </button>
+                    ))}
+                </div>
+                {staffFromCache ? <p className="muted">{t("drawer.advance.offlineList")}</p> : null}
+              </>
+            )}
+          </div>
+        ) : null}
         <label className="field">
-          <span>{t("drawer.move.reason")}</span>
+          <span>{advance ? t("drawer.advance.note") : t("drawer.move.reason")}</span>
           <input
             value={reason}
-            maxLength={200}
+            maxLength={150}
             disabled={busy}
-            list="cash-move-reasons"
+            data-testid="cash-move-reason"
             onChange={(event) => setReason(event.target.value)}
           />
-          <datalist id="cash-move-reasons">
-            {MOVE_REASONS[kind].map((key) => (
-              <option key={key} value={t(key)} />
-            ))}
-          </datalist>
         </label>
         {error ? (
           <p className="notice notice--error" role="alert">
@@ -914,6 +1050,9 @@ function CashMoveDialog({
                 <span className={`pill pill--${move.kind === "in" ? "good" : "warn"}`}>
                   {move.kind === "in" ? t("drawer.move.in") : t("drawer.move.out")}
                 </span>{" "}
+                {move.advanceMembershipId ? (
+                  <span className="pill cash-advance-pill">{t("drawer.advance.pill")}</span>
+                ) : null}{" "}
                 <strong>{money(move.amountMinor)}</strong> · {move.reason} ·{" "}
                 <span className="muted">{formatDateTime(move.occurredAt, locale)}</span>{" "}
                 {move.lastSyncError ? (
@@ -932,6 +1071,10 @@ function CashMoveDialog({
                         move.kind === "in" ? "out" : "in",
                         move.amountMinor,
                         undoReason(move),
+                        // Undoing an advance hands it back: the server removes that deduction.
+                        move.advanceMembershipId
+                          ? { membershipId: move.advanceMembershipId, name: move.advanceName ?? "" }
+                          : null,
                       )
                     }
                   >
@@ -951,14 +1094,20 @@ function CashMoveDialog({
           <button type="button" className="button button--quiet" disabled={busy} onClick={close}>
             {leaving && amount.trim() !== "" ? t("drawer.move.discard") : t("drawer.done")}
           </button>
-          <button type="submit" className="button" disabled={busy || minor === null}>
+          <button
+            type="submit"
+            className="button"
+            disabled={busy || minor === null || (advance && !advanceFor)}
+          >
             {busy
               ? t("drawer.saving")
               : minor === null
                 ? t("drawer.move.save")
-                : kind === "in"
-                  ? t("drawer.move.saveIn", { amount: money(minor) })
-                  : t("drawer.move.saveOut", { amount: money(minor) })}
+                : advance && advanceFor
+                  ? t("drawer.advance.save", { amount: money(minor), name: advanceFor.name })
+                  : kind === "in"
+                    ? t("drawer.move.saveIn", { amount: money(minor) })
+                    : t("drawer.move.saveOut", { amount: money(minor) })}
           </button>
         </div>
       </form>

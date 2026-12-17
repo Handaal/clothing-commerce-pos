@@ -16,6 +16,8 @@ import { logActivity } from "../activity/log";
 import { useExportSource } from "../export/ExportContext";
 import { classifyCommerceError } from "../commerce/errors";
 import { formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
+import { BarcodeLabelModal } from "../inventory/BarcodeLabelModal";
+import { labelsForReceived, type LabelItem } from "../inventory/labels";
 import { VariantSearch } from "../inventory/VariantSearch";
 import { loadVariantChoices, type VariantChoice } from "../inventory/variant-choices";
 import { DatePicker } from "../shell/DatePicker";
@@ -112,6 +114,8 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
   const [busy, setBusy] = useState(false);
   const [supplierDraft, setSupplierDraft] = useState<SupplierDraft | null>(null);
   const [purchase, setPurchase] = useState<PurchaseDraft | null>(null);
+  // Barcode labels for a purchase: one per piece received (owner request 2026-12-17).
+  const [labelRun, setLabelRun] = useState<{ labels: LabelItem[]; skipped: string[] } | null>(null);
   const [locations, setLocations] = useState<readonly InventoryLocation[]>([]);
   const [variantOptions, setVariantOptions] = useState<readonly VariantChoice[]>([]);
   const [variantsLoading, setVariantsLoading] = useState(false);
@@ -323,6 +327,30 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
       await loadMoney();
     });
   };
+  const showLabels = (lines: Parameters<typeof labelsForReceived>[0]) => {
+    const found = labelsForReceived(lines);
+    setLabelRun({
+      labels: found.labels,
+      skipped:
+        found.withoutBarcode > 0
+          ? [t("inventory.labels.skippedNoBarcode", { count: found.withoutBarcode })]
+          : [],
+    });
+  };
+  // A recorded purchase keeps only name, SKU and quantity: read the barcode and price of each line from
+  // the stock list of the place it was received at.
+  const printPurchaseLabels = (purchaseId: string, inventoryLocationId: string) =>
+    void run(async () => {
+      const lines = purchaseItems[purchaseId] ?? [];
+      const choices = await loadVariantChoices(client, inventoryLocationId);
+      const byVariant = new Map(choices.map((choice) => [choice.variantId, choice]));
+      showLabels(
+        lines.flatMap((line) => {
+          const choice = byVariant.get(line.variantId);
+          return choice ? [{ choice, quantity: line.quantity }] : [];
+        }),
+      );
+    });
   const togglePurchase = (purchaseId: string) => {
     if (expandedPurchase === purchaseId) return setExpandedPurchase(null);
     setExpandedPurchase(purchaseId);
@@ -764,6 +792,19 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
                                 </tbody>
                               </table>
                             )}
+                            {purchaseItems[item.id] ? (
+                              <button
+                                type="button"
+                                className="button button--quiet suppliers-print-labels"
+                                disabled={busy}
+                                onClick={() =>
+                                  printPurchaseLabels(item.id, item.inventoryLocationId)
+                                }
+                                data-testid={`purchase-labels-${item.id}`}
+                              >
+                                {t("suppliers.printLabels")}
+                              </button>
+                            ) : null}
                           </td>
                         </tr>
                       ) : null}
@@ -1003,7 +1044,32 @@ export function SuppliersDesk({ client }: { client: TenantCommerceClient }) {
               );
             })}
           </div>
+          {purchase.lines.length > 0 ? (
+            <button
+              type="button"
+              className="button button--quiet suppliers-print-labels"
+              disabled={busy}
+              onClick={() =>
+                showLabels(
+                  purchase.lines.map((line) => ({
+                    choice: line.choice,
+                    quantity: Number(line.quantity),
+                  })),
+                )
+              }
+              data-testid="purchase-print-labels"
+            >
+              {t("suppliers.printLabels")}
+            </button>
+          ) : null}
         </Modal>
+      ) : null}
+      {labelRun ? (
+        <BarcodeLabelModal
+          labels={labelRun.labels}
+          skipped={labelRun.skipped}
+          onClose={() => setLabelRun(null)}
+        />
       ) : null}
 
       {payFor ? (

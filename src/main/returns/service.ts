@@ -40,7 +40,7 @@ export class ReturnService implements ReturnsBridge {
       ? await this.options.clientFactory(session)
       : sdk.createCommerceClient({
           baseUrl: this.apiBaseUrl,
-          client: { type: "pos-desktop", version: "0.1.0" },
+          client: { type: "pos-desktop", version: sdk.SDK_VERSION },
           getToken: () => session.accessToken,
         });
     const member = (await root.getMyTenants()).find(

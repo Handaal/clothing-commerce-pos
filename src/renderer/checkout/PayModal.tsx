@@ -73,6 +73,25 @@ const METHOD_LABEL_KEYS: Record<TenderMethod, string> = {
   wallet: "pay.method.wallet",
 };
 
+/**
+ * What the cashier already entered for this sale's customer (owner request 2026-12-17). The host keeps it
+ * while the sale is open, so closing the payment screen to add an item does not lose it; it is cleared when
+ * the sale ends.
+ */
+export interface PayDraft {
+  readonly customerName: string;
+  readonly customerPhone: string;
+  readonly installment: boolean;
+  readonly balanceDueDate: string;
+}
+
+function canOfferInstallmentFor(
+  disableFreeformCustomer: boolean,
+  presetCustomer: unknown,
+): boolean {
+  return !disableFreeformCustomer || presetCustomer !== undefined;
+}
+
 interface Row {
   method: TenderMethod;
   amount: string;
@@ -101,6 +120,8 @@ export function PayModal({
   disableFreeformCustomer = false,
   presetCustomer,
   offlineTenderNotice = false,
+  draft,
+  onDraftChange,
 }: {
   netMinor: number;
   currency: string;
@@ -135,17 +156,25 @@ export function PayModal({
   // Offline sale: non-cash amounts are RECORDED as cashier-attested (approved on a standalone terminal);
   // this till does not capture or settle them. Shown whenever a non-cash tender is selected.
   offlineTenderNotice?: boolean;
+  /** The customer details entered earlier for this sale (see PayDraft). */
+  draft?: PayDraft;
+  onDraftChange?: (draft: PayDraft) => void;
 }) {
+  const startInstallment =
+    draft?.installment === true && canOfferInstallmentFor(disableFreeformCustomer, presetCustomer);
   const [rows, setRows] = useState<Row[]>([
-    { method: "cash", amount: minorToMajorInput(netMinor) },
+    { method: "cash", amount: startInstallment ? "" : minorToMajorInput(netMinor) },
   ]);
   const [cashReceived, setCashReceived] = useState("");
   // Installment ("pay part now") state: the tenders ARE the deposit — whatever they add up to is paid
   // now and the rest becomes a customer debt, so a customer is mandatory. One amount, typed once.
-  const [installment, setInstallment] = useState(false);
-  const [balanceDueDate, setBalanceDueDate] = useState("");
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
+  const [installment, setInstallment] = useState(startInstallment);
+  // "Not paid" (لم يدفع): an installment where the customer pays nothing now and owes the whole total.
+  // Only online: the offline till still needs a deposit.
+  const [notPaid, setNotPaid] = useState(false);
+  const [balanceDueDate, setBalanceDueDate] = useState(draft?.balanceDueDate ?? "");
+  const [customerName, setCustomerName] = useState(draft?.customerName ?? "");
+  const [customerPhone, setCustomerPhone] = useState(draft?.customerPhone ?? "");
   const [matchedName, setMatchedName] = useState<string | null>(null);
   const [matchedOutstanding, setMatchedOutstanding] = useState(0);
   const [lookingUp, setLookingUp] = useState(false);
@@ -168,12 +197,22 @@ export function PayModal({
     (customerName.trim() !== "" || customerPhone.trim() !== "") && !freeformValid;
   // Installments need someone to owe the balance: freeform capture online, or a preselected customer
   // offline. With neither, the toggle is hidden and only a full settlement is possible.
-  const canOfferInstallment = !disableFreeformCustomer || presetCustomer !== undefined;
+  const canOfferInstallment = canOfferInstallmentFor(disableFreeformCustomer, presetCustomer);
+  const canOfferNotPaid = !disableFreeformCustomer;
 
   // Callers pass these as inline arrows, so their identity changes on every parent render — and the
   // parent re-renders on the 2s offline poll. Read them through refs so the debounced effects below
   // depend only on the actual inputs (phone/query); otherwise each poll tick would re-run the lookup,
   // flickering the status back to "Checking…" even though the customer was already matched.
+  // Hand every change back to the host so it survives this screen being closed.
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
+  useEffect(() => {
+    onDraftChangeRef.current?.({ customerName, customerPhone, installment, balanceDueDate });
+  }, [customerName, customerPhone, installment, balanceDueDate]);
+
   const lookupCustomerRef = useRef(lookupCustomer);
   const searchCustomersRef = useRef(searchCustomers);
   useEffect(() => {
@@ -245,7 +284,7 @@ export function PayModal({
   const amounts = useMemo(() => rows.map((row) => parseMajorToMinor(row.amount)), [rows]);
   const sum = amounts.reduce<number>((total, value) => total + (value ?? 0), 0);
   // A normal sale must settle the full net. An installment settles exactly what its tenders add up to.
-  const depositMinor = installment ? sum : null;
+  const depositMinor = installment ? (notPaid ? 0 : sum) : null;
   const remaining = installment ? 0 : netMinor - sum;
   // The unpaid balance recorded as a customer debt (installment only, deposit strictly below net).
   const balanceMinor =
@@ -265,12 +304,15 @@ export function PayModal({
   const usedMethods = new Set(rows.map((row) => row.method));
   const availableToAdd = METHODS.filter((method) => !usedMethods.has(method));
 
-  const amountsValid = amounts.every((value) => value !== null && value > 0);
+  const amountsValid = notPaid || amounts.every((value) => value !== null && value > 0);
   const cashValid =
-    cashIndex < 0 || (cashReceivedMinor !== null && cashReceivedMinor >= cashAmountMinor);
+    notPaid ||
+    cashIndex < 0 ||
+    (cashReceivedMinor !== null && cashReceivedMinor >= cashAmountMinor);
   // A valid installment deposit is positive and strictly below the net (otherwise it is a normal sale).
   const depositValid =
-    !installment || (depositMinor !== null && depositMinor > 0 && depositMinor < netMinor);
+    !installment ||
+    (depositMinor !== null && (depositMinor > 0 || notPaid) && depositMinor < netMinor);
   const customerRequired = installment;
   // Something was typed for a customer but it cannot be saved yet (no name, or not a full number).
   const customerAtRisk = !disableFreeformCustomer && !installment && customerPartial;
@@ -287,6 +329,7 @@ export function PayModal({
     setRows((current) => current.map((row, i) => (i === index ? { ...row, method } : row)));
   }
   function setAmount(index: number, amount: string) {
+    setNotPaid(false);
     setRows((current) => balanced(current, index, amount));
   }
   /**
@@ -329,6 +372,7 @@ export function PayModal({
   function toggleInstallment(next: boolean) {
     if (next === installment) return;
     setInstallment(next);
+    setNotPaid(false);
     setCashReceived("");
     setRows([{ method: "cash", amount: next ? "" : minorToMajorInput(netMinor) }]);
   }
@@ -339,11 +383,16 @@ export function PayModal({
       setCustomerWarned(true);
       return;
     }
-    const tenders: SaleTender[] = rows.map((row, index) => ({
-      method: row.method,
-      amountMinor: amounts[index] as number,
-      ...(row.method === "cash" ? { cashReceivedMinor: cashReceivedMinor ?? cashAmountMinor } : {}),
-    }));
+    // Nothing paid now: no tenders, a deposit of 0 (the host sends cash received 0).
+    const tenders: SaleTender[] = notPaid
+      ? []
+      : rows.map((row, index) => ({
+          method: row.method,
+          amountMinor: amounts[index] as number,
+          ...(row.method === "cash"
+            ? { cashReceivedMinor: cashReceivedMinor ?? cashAmountMinor }
+            : {}),
+        }));
     // Offline the caller owns the snapshot customer id, so no contact is returned here; online we hand
     // back the freeform-captured name/phone for the server to upsert.
     const customer: SaleCustomer | undefined =
@@ -511,8 +560,22 @@ export function PayModal({
           </p>
         ) : null}
 
-        {installment ? <p className="eyebrow">{t("pay.payingNow")}</p> : null}
-        <div className="pay-rows">
+        {installment && !notPaid ? <p className="eyebrow">{t("pay.payingNow")}</p> : null}
+        {notPaid ? (
+          <div className="pay-not-paid" data-testid="pay-not-paid">
+            <strong>{t("pay.notPaid")}</strong>
+            <span>{t("pay.notPaidHint")}</span>
+            <button
+              type="button"
+              className="button button--quiet"
+              disabled={submitting}
+              onClick={() => setNotPaid(false)}
+            >
+              {t("pay.notPaidUndo")}
+            </button>
+          </div>
+        ) : null}
+        <div className="pay-rows" hidden={notPaid}>
           {rows.map((row, index) => (
             <div className="pay-row" key={index}>
               <div className="pay-methods">
@@ -557,8 +620,21 @@ export function PayModal({
           ))}
         </div>
 
-        {installment && rows.length === 1 ? (
+        {installment && rows.length === 1 && !notPaid ? (
           <div className="pay-quick-cash" role="group" aria-label={t("pay.quickParts")}>
+            {canOfferNotPaid ? (
+              <button
+                type="button"
+                className="pay-quick-cash__button pay-quick-cash__button--not-paid"
+                disabled={submitting}
+                onClick={() => {
+                  setNotPaid(true);
+                  setCashReceived("");
+                }}
+              >
+                {t("pay.notPaid")}
+              </button>
+            ) : null}
             {partAmounts.map((amount) => (
               <button
                 key={amount}
@@ -573,7 +649,7 @@ export function PayModal({
           </div>
         ) : null}
 
-        {availableToAdd.length > 0 ? (
+        {availableToAdd.length > 0 && !notPaid ? (
           <button
             type="button"
             className="button button--quiet"
@@ -584,7 +660,7 @@ export function PayModal({
           </button>
         ) : null}
 
-        {cashIndex >= 0 ? (
+        {cashIndex >= 0 && !notPaid ? (
           <label className="cash-field">
             {t(installment ? "pay.cashReceivedIfMore" : "pay.cashReceived")} <span>{symbol}</span>
             <input
@@ -628,7 +704,7 @@ export function PayModal({
               <span>{t("pay.balanceOwed")}</span>
               <strong>{formatMoney(balanceMinor, currency, locale)}</strong>
             </div>
-            {sum >= netMinor ? (
+            {!notPaid && sum >= netMinor ? (
               <span className="pay-customer__status pay-customer__status--hint">
                 {t("pay.depositHint")}
               </span>
@@ -657,7 +733,7 @@ export function PayModal({
               <strong>{formatMoney(Math.abs(remaining), currency, locale)}</strong>
             </div>
           ) : null}
-          {cashIndex >= 0 && change > 0 ? (
+          {cashIndex >= 0 && change > 0 && !notPaid ? (
             <div className="pay-change">
               <span>{t("pay.change")}</span>
               <strong>{formatMoney(change, currency, locale)}</strong>

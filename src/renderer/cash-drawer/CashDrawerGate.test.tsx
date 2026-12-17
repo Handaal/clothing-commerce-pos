@@ -73,7 +73,12 @@ function memoryBridge(): CashDrawerBridge & { rows: LocalCashShift[] } {
       throw new Error("not used");
     },
     pending: async () =>
-      rows.filter((row) => !row.openSyncedAt || (row.closedAt !== null && !row.closeSyncedAt)),
+      rows.filter(
+        (row) =>
+          !row.openSyncedAt ||
+          (row.closedAt !== null && !row.closeSyncedAt) ||
+          moves.some((move) => move.shiftId === row.id && !move.syncedAt && !move.lastSyncError),
+      ),
     recent: async (registerId) =>
       [...rows].reverse().filter((row) => row.registerId === registerId),
     markSynced: async (id, phase, serverJson) =>
@@ -87,6 +92,8 @@ function memoryBridge(): CashDrawerBridge & { rows: LocalCashShift[] } {
     recordMovement: async (input) => {
       const move = {
         ...input,
+        advanceMembershipId: input.advanceMembershipId ?? null,
+        advanceName: input.advanceName ?? null,
         id: `7d000000-0000-4000-8000-00000000000${moves.length}`,
         occurredAt: at(),
         syncedAt: null,
@@ -231,6 +238,93 @@ describe("cash drawer gate", () => {
     expect(screen.getByText("Should be in the drawer")).toBeTruthy();
     expect(closeCashShift).toHaveBeenCalledTimes(1);
     expect(bridge.rows[0]?.closeSyncedAt).not.toBeNull();
+  });
+
+  it("gives a staff advance (سلفة) from the drawer and sends it for that person's pay (SDK 0.86)", async () => {
+    localStorage.removeItem(`zee.cashDrawer.advanceStaff.${REGISTER}`);
+    const bridge = memoryBridge();
+    const recordCashMovement = vi.fn<
+      (id: string, movementId: string, body: object) => Promise<CashShift>
+    >(async (id) =>
+      serverShift(
+        bridge.rows.find((row) => row.id === id)!,
+        null,
+      ),
+    );
+    const client = {
+      openCashShift: vi.fn(async (id: string) =>
+        serverShift(
+          bridge.rows.find((row) => row.id === id)!,
+          null,
+        ),
+      ),
+      getCurrentCashShift: vi.fn(async () => ({ shift: null })),
+      listAdvanceStaff: vi.fn(async () => ({
+        items: [
+          { membershipId: OTHER_MEMBER, displayName: "Karim (no sign-in)" },
+          { membershipId: MEMBER, displayName: "Mona" },
+        ],
+      })),
+      recordCashMovement,
+    } as unknown as TenantCommerceClient;
+    renderGate(bridge, client, true);
+    fireEvent.change(await screen.findByLabelText(/Cash in the drawer/), {
+      target: { value: "500" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start selling" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cash in / out" }));
+
+    // Common reasons are themed chips, not the browser's suggestion list.
+    fireEvent.click(screen.getByRole("radio", { name: "Cash out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Shop expense" }));
+    expect((screen.getByTestId("cash-move-reason") as HTMLInputElement).value).toBe("Shop expense");
+    expect(document.querySelector("datalist")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("cash-move-advance"));
+    fireEvent.change(screen.getByLabelText(/Amount/), { target: { value: "200" } });
+    const give = () => screen.getByRole("button", { name: /Give|Take out|Save/ });
+    expect((give() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByRole("radio", { name: "Karim (no sign-in)" }));
+    fireEvent.change(screen.getByTestId("cash-move-reason"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /Give Karim/ }));
+
+    await waitFor(() => expect(recordCashMovement).toHaveBeenCalledTimes(1));
+    expect(recordCashMovement.mock.calls[0]![1]).toBeTruthy();
+    expect(recordCashMovement.mock.calls[0]![2]).toMatchObject({
+      kind: "out",
+      amountMinor: 20_000,
+      reason: "Advance: Karim (no sign-in)",
+      advanceForMembershipId: OTHER_MEMBER,
+    });
+    // The list is kept on the till for offline use.
+    expect(localStorage.getItem(`zee.cashDrawer.advanceStaff.${REGISTER}`)).toContain("Karim");
+  });
+
+  it("keeps the shift open when the cashier signs out, and continues it when they sign back in", async () => {
+    const bridge = memoryBridge();
+    const first = renderGate(bridge, null, false);
+    fireEvent.change(await screen.findByLabelText(/Cash in the drawer/), {
+      target: { value: "500" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start selling" }));
+    expect(await screen.findByText("selling screen")).toBeTruthy();
+
+    // Signing out removes the selling screen; the shift is not ended or counted.
+    first.unmount();
+    expect(bridge.rows).toHaveLength(1);
+    expect(bridge.rows[0]).toMatchObject({ closedAt: null, countedCashMinor: null });
+
+    // Someone else signs in on the same till meanwhile.
+    const other = renderGate(bridge, null, false, { membershipId: OTHER_MEMBER, name: "Omar" });
+    expect(await screen.findByText("Omar, count the cash drawer")).toBeTruthy();
+    other.unmount();
+
+    // Mona signs back in: straight back to selling in the same shift, no new count.
+    renderGate(bridge, null, false);
+    expect(await screen.findByText("selling screen")).toBeTruthy();
+    expect(screen.queryByText("Mona, count the cash drawer")).toBeNull();
+    expect(bridge.rows).toHaveLength(1);
+    expect(bridge.rows[0]).toMatchObject({ openingCashMinor: 50_000, closedAt: null });
   });
 
   it("gives each cashier their own shift on the same till", async () => {
