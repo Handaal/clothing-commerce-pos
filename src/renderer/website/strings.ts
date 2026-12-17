@@ -232,7 +232,7 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.guide.columnsError": "Use 1 to 8 columns.",
   "website.guide.rowsError": "Every size needs {count} values (one per column).",
   "website.photos.intro":
-    "Pick a product to manage its photos. The first photo is the main one on the website.",
+    "Pick a product to manage its photos. The first photo is the main one on the website. Give a photo a colour and the website shows it when a shopper picks that colour.",
   "website.photos.pickProduct": "Choose a product",
   "website.photos.orderHint": "The first photo is the main one. Move photos to change the order.",
   "website.photos.add": "Add photo",
@@ -244,6 +244,9 @@ export const WEBSITE_EN: Record<string, string> = {
   "website.photos.number": "Photo {n}",
   "website.photos.main": "Main photo",
   "website.photos.makeMain": "Make main photo",
+  "website.photos.colour": "Shows colour",
+  "website.photos.allColours": "All colours",
+  "website.photos.oneItem": "One item only",
   "website.delivery.intro":
     "What customers pay for delivery at checkout. Areas you turn off can't be chosen.",
   "website.delivery.loading": "Loading delivery fees…",
@@ -961,7 +964,8 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.guide.remove": "حذف جدول المقاسات",
   "website.guide.columnsError": "استخدم من 1 إلى 8 أعمدة.",
   "website.guide.rowsError": "كل مقاس يحتاج {count} قيم (قيمة لكل عمود).",
-  "website.photos.intro": "اختر منتجًا لإدارة صوره. الصورة الأولى هي الرئيسية على الموقع.",
+  "website.photos.intro":
+    "اختر منتجًا لإدارة صوره. الصورة الأولى هي الرئيسية على الموقع. اختر لون الصورة ليظهرها الموقع عند اختيار العميل لهذا اللون.",
   "website.photos.pickProduct": "اختر منتجًا",
   "website.photos.orderHint": "الصورة الأولى هي الرئيسية. حرّك الصور لتغيير الترتيب.",
   "website.photos.add": "إضافة صورة",
@@ -973,6 +977,9 @@ export const WEBSITE_AR: Record<string, string> = {
   "website.photos.number": "صورة {n}",
   "website.photos.main": "الصورة الرئيسية",
   "website.photos.makeMain": "اجعلها الصورة الرئيسية",
+  "website.photos.colour": "صورة للون",
+  "website.photos.allColours": "كل الألوان",
+  "website.photos.oneItem": "صنف واحد فقط",
   "website.delivery.intro": "ما يدفعه العملاء للتوصيل عند الدفع. المناطق المغلقة لا يمكن اختيارها.",
   "website.delivery.loading": "جارٍ تحميل رسوم التوصيل…",
   "website.delivery.brand": "العلامة",

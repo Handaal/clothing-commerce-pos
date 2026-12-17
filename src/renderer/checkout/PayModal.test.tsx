@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "../shell/i18n";
-import { partPaymentAmounts, PayModal } from "./PayModal";
+import { partPaymentAmounts, PayModal, type PayDraft } from "./PayModal";
 
 function render(ui: ReactElement) {
   return rtlRender(ui, { wrapper: I18nProvider });
@@ -83,6 +83,38 @@ describe("PayModal installments", () => {
     expect(complete().disabled).toBe(true);
   });
 
+  it("sells with nothing paid now (لم يدفع): the customer owes the whole total", () => {
+    const onConfirm = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Not paid" }));
+    expect(screen.getByTestId("pay-not-paid")).toBeTruthy();
+    expect(screen.getByTestId("pay-balance").textContent).toContain("1,200");
+    fireEvent.click(complete());
+    expect(onConfirm).toHaveBeenCalledWith(
+      [],
+      { name: "Mona", phone: "+201001234567" },
+      0,
+      undefined,
+    );
+  });
+
+  it("still needs a customer when nothing is paid, and can go back to paying something", () => {
+    render(
+      <PayModal
+        netMinor={120_000}
+        currency="EGP"
+        submitting={false}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Installments/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Not paid" }));
+    expect(complete().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Pay something now" }));
+    expect(screen.queryByTestId("pay-not-paid")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Paying now" })).toBeTruthy();
+  });
+
   it("offers round part amounts", () => {
     expect(partPaymentAmounts(120_000)).toEqual([30_000, 40_000, 60_000]);
     expect(partPaymentAmounts(500)).toEqual([]);
@@ -144,5 +176,44 @@ describe("PayModal offline tender truthfulness", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Card" }));
     expect(screen.queryByRole("note")).toBeNull();
+  });
+});
+
+describe("PayModal keeps the customer while the sale is open", () => {
+  it("shows what was typed again after the screen is closed and opened (to add an item)", () => {
+    let saved: PayDraft | undefined;
+    const open = () =>
+      render(
+        <PayModal
+          netMinor={120_000}
+          currency="EGP"
+          submitting={false}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+          draft={saved}
+          onDraftChange={(next) => (saved = next)}
+        />,
+      );
+    const first = open();
+    fireEvent.click(screen.getByRole("button", { name: /^Installments/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Customer phone" }), {
+      target: { value: "01001234567" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Customer name" }), {
+      target: { value: "Mona" },
+    });
+    first.unmount();
+
+    // The cart may have changed meanwhile: a new total, the same customer.
+    open();
+    expect(
+      (screen.getByRole("textbox", { name: "Customer phone" }) as HTMLInputElement).value,
+    ).toBe("01001234567");
+    expect((screen.getByRole("textbox", { name: "Customer name" }) as HTMLInputElement).value).toBe(
+      "Mona",
+    );
+    expect(screen.getByRole("button", { name: /^Installments/ }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 });

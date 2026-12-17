@@ -6,7 +6,7 @@ export interface LocalMigration {
   readonly sql: string;
 }
 
-export const LOCAL_SCHEMA_VERSION = 28;
+export const LOCAL_SCHEMA_VERSION = 29;
 
 export const localMigrations: ReadonlyArray<LocalMigration> = [
   {
@@ -1273,6 +1273,16 @@ export const localMigrations: ReadonlyArray<LocalMigration> = [
         created_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX local_cash_movement_shift ON local_cash_movement(shift_id, occurred_at);
+    `,
+  },
+  {
+    version: 29,
+    name: "local_cash_movement_staff_advance",
+    sql: `
+      -- Staff advance (سلفة, SDK 0.86): the staff member the cash went to (or who handed it back). The server
+      -- deducts it from their pay for that period when the move is sent.
+      ALTER TABLE local_cash_movement ADD COLUMN advance_membership_id TEXT;
+      ALTER TABLE local_cash_movement ADD COLUMN advance_name TEXT;
     `,
   },
 ];

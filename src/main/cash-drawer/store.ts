@@ -50,6 +50,8 @@ interface MovementRow {
   occurred_at: string;
   operator_membership_id: string | null;
   operator_name: string;
+  advance_membership_id: string | null;
+  advance_name: string | null;
   synced_at: string | null;
   last_sync_error: string | null;
 }
@@ -65,6 +67,8 @@ function movementView(row: MovementRow): LocalCashMovement {
     occurredAt: row.occurred_at,
     operatorMembershipId: row.operator_membership_id,
     operatorName: row.operator_name,
+    advanceMembershipId: row.advance_membership_id ?? null,
+    advanceName: row.advance_name ?? null,
     syncedAt: row.synced_at,
     lastSyncError: row.last_sync_error,
   };
@@ -273,8 +277,9 @@ export class CashDrawerStore {
       this.connection
         .prepare(
           `INSERT INTO local_cash_movement(id, shift_id, register_id, kind, amount_minor, reason,
-             occurred_at, operator_membership_id, operator_name, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             occurred_at, operator_membership_id, operator_name, created_at, advance_membership_id,
+             advance_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -287,6 +292,8 @@ export class CashDrawerStore {
           input.operatorMembershipId,
           input.operatorName,
           at,
+          input.advanceMembershipId ?? null,
+          input.advanceMembershipId ? (input.advanceName ?? null) : null,
         );
       return movementView(
         this.connection

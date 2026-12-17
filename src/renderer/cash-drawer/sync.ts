@@ -58,6 +58,9 @@ export async function syncCashDrawer(
             reason: move.reason,
             occurredAt: move.occurredAt,
             ...operatorField(move.operatorMembershipId),
+            ...(move.advanceMembershipId
+              ? { advanceForMembershipId: move.advanceMembershipId }
+              : {}),
           });
           await bridge.markMovementSynced(move.id, JSON.stringify(server));
           sent += 1;

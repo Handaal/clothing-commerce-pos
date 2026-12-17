@@ -13,12 +13,15 @@ import { joinSubtitle } from "../export/helpers";
 import { AddProductModal } from "./AddProductModal";
 import { announceCatalogChanged } from "../catalog/catalog-events";
 import { leafCategoryIds, loadActiveCategories } from "../catalog/categories";
+import { AddVariantsModal } from "./AddVariantsModal";
 import { BarcodeLabelModal } from "./BarcodeLabelModal";
+import { compareBarcodes, labelsForStock, type LabelItem } from "./labels";
 import { ReceiveDeliveryModal } from "./ReceiveDeliveryModal";
 import { DEFAULT_LOW_STOCK_THRESHOLD, stockLevel } from "./stock-level";
 import { BUSINESS_CURRENCY, formatMoney, minorToMajorInput, parseMajorToMinor } from "../money";
 import { AdminGate } from "../shell/AdminGate";
 import { Icons } from "../shell/icons";
+import { RowMenu } from "../shell/RowMenu";
 import { useI18n } from "../shell/i18n";
 import { WhenChanged } from "../shell/SaveBar";
 import { Select } from "../shell/Select";
@@ -30,6 +33,32 @@ import { ConfirmDialog } from "../website/ConfirmDialog";
 import { ArabicTextFields } from "../website/ArabicTextFields";
 
 type StockRow = InventoryListResponse["items"][number];
+
+/** Reading the whole stock list is bounded so a bad cursor can never loop for ever. */
+const MAX_STOCK_PAGES = 100;
+
+/**
+ * Every stock row at a location, all pages: the list is sorted by barcode on the till, which is only right
+ * when every row is there (owner request 2026-12-17).
+ */
+async function listAllInventory(
+  client: TenantCommerceClient,
+  inventoryLocationId: string,
+): Promise<InventoryListResponse> {
+  const first = await client.listInventory({ inventoryLocationId, limit: 100 });
+  const items = [...first.items];
+  let pageInfo = first.pageInfo;
+  for (let page = 1; page < MAX_STOCK_PAGES && pageInfo.hasMore && pageInfo.nextCursor; page += 1) {
+    const next = await client.listInventory({
+      inventoryLocationId,
+      limit: 100,
+      cursor: pageInfo.nextCursor,
+    });
+    items.push(...next.items);
+    pageInfo = next.pageInfo;
+  }
+  return { ...first, items, pageInfo };
+}
 type ProductStatus = "draft" | "active" | "archived";
 
 // Archive / reactivate a whole product (every size/colour of it). Archived works like a delete that
@@ -129,10 +158,16 @@ export function InventoryDesk({
   const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [addingProduct, setAddingProduct] = useState(false);
+  // "Add colour / size" for an existing product (owner request 2026-12-17).
+  const [addingVariantsFor, setAddingVariantsFor] = useState<StockRow | null>(null);
   const [receivingDelivery, setReceivingDelivery] = useState(false);
   // Active sizes that never had stock here. They used to be invisible on this page.
   const [unstocked, setUnstocked] = useState<readonly UnstockedVariant[]>([]);
-  const [labelRow, setLabelRow] = useState<StockRow | null>(null);
+  // The label run on screen: one item (its row's print button) or every selected one.
+  const [labelRun, setLabelRun] = useState<{ labels: LabelItem[]; skipped: string[] } | null>(null);
+  // Rows ticked for a bulk action (print labels, archive, reactivate), by variant.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [bulkStatus, setBulkStatus] = useState<"archive" | "reactivate" | null>(null);
   // Running-low threshold editor (business setting; the inventory list carries the saved value).
   const [thresholdDraft, setThresholdDraft] = useState<string | null>(null);
   // Stock valuation (selling value + cost value) is owner-only. Hidden until an admin unlocks it via
@@ -156,11 +191,6 @@ export function InventoryDesk({
   );
   const [brandFilter, setBrandFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
-  // Which row's action menu is open (one at a time), keyed by variantId, plus the fixed-position anchor
-  // computed from the trigger. The menu is positioned `fixed` because the table card clips overflow, so
-  // an absolutely-positioned dropdown would be cut off.
-  const [menuFor, setMenuFor] = useState<string | null>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
   // productId -> lifecycle status (from the product list loaded with the categories below).
   const [statusByProduct, setStatusByProduct] = useState<Map<string, ProductStatus>>(new Map());
   const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
@@ -252,30 +282,12 @@ export function InventoryDesk({
     );
   }, [loadCategories]);
 
-  // Close the open row menu on Escape (the scrim handles outside-clicks), and on scroll/resize since the
-  // fixed-position anchor would otherwise drift away from its row.
-  useEffect(() => {
-    if (!menuFor) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuFor(null);
-    };
-    const close = () => setMenuFor(null);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [menuFor]);
-
   const loadLevels = useCallback(async () => {
     if (!locationId) return;
     setLoading(true);
     setError(null);
     try {
-      setList(await client.listInventory({ inventoryLocationId: locationId, limit: 100 }));
+      setList(await listAllInventory(client, locationId));
       const never = await client.listUnstockedVariants({ inventoryLocationId: locationId });
       setUnstocked(never.items);
     } catch (err) {
@@ -292,26 +304,11 @@ export function InventoryDesk({
 
   // Sales, website orders and other tills move stock while this page is open.
   useLiveRefresh(() => {
-    if (!list || !locationId || loading || list.items.length > 100) return;
-    void client
-      .listInventory({ inventoryLocationId: locationId, limit: 100 })
+    if (!list || !locationId || loading) return;
+    void listAllInventory(client, locationId)
       .then((fresh) => setList((current) => (current === list ? fresh : current)))
       .catch(() => undefined);
   });
-
-  const loadMore = useCallback(async () => {
-    if (!list?.pageInfo.hasMore || !locationId) return;
-    try {
-      const next = await client.listInventory({
-        inventoryLocationId: locationId,
-        limit: 100,
-        cursor: list.pageInfo.nextCursor ?? undefined,
-      });
-      setList({ ...next, items: [...list.items, ...next.items] });
-    } catch (err) {
-      setError(classifyCommerceError(err).message);
-    }
-  }, [client, list, locationId]);
 
   const run = useCallback(
     async (action: () => Promise<unknown>, done: string) => {
@@ -487,10 +484,11 @@ export function InventoryDesk({
           }
           return true;
         });
-  // Archived products sit at the bottom (stable: each group keeps the server's order).
+  // In barcode order (1000, 1001, 1002, …; owner request 2026-12-17), archived products at the bottom.
+  const byBarcode = [...filteredRows].sort((a, b) => compareBarcodes(a.barcode, b.barcode));
   const visibleRows: readonly StockRow[] = [
-    ...filteredRows.filter((row) => !isArchived(row)),
-    ...filteredRows.filter(isArchived),
+    ...byBarcode.filter((row) => !isArchived(row)),
+    ...byBarcode.filter(isArchived),
   ];
   // Archived counts as deleted, so every total below covers live products only.
   const liveRows = visibleRows.filter((row) => !isArchived(row));
@@ -560,6 +558,62 @@ export function InventoryDesk({
     const cats = categoriesByProduct.get(row.productId) ?? [];
     return cats.length === 0 ? t("inventory.uncategorized") : cats.join(", ");
   };
+  // Bulk actions over the ticked rows (only rows still listed count, so a filter change is safe).
+  const selectedRows = visibleRows.filter((row) => selected.has(row.variantId));
+  const allShownSelected =
+    visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.variantId));
+  const toggleRow = (variantId: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(variantId)) next.delete(variantId);
+      else next.add(variantId);
+      return next;
+    });
+  const toggleAllShown = () =>
+    setSelected(allShownSelected ? new Set() : new Set(visibleRows.map((row) => row.variantId)));
+  const openLabels = (rows: readonly StockRow[]) => {
+    const run = labelsForStock(rows);
+    const skipped: string[] = [];
+    if (run.withoutStock > 0)
+      skipped.push(t("inventory.labels.skippedNoStock", { count: run.withoutStock }));
+    if (run.withoutBarcode > 0)
+      skipped.push(t("inventory.labels.skippedNoBarcode", { count: run.withoutBarcode }));
+    setLabelRun({ labels: run.labels, skipped });
+  };
+  // Archiving is per product: every size and colour of a ticked product goes with it.
+  const bulkProducts = (action: "archive" | "reactivate") => [
+    ...new Map(
+      selectedRows
+        .filter((row) => (action === "archive" ? !isArchived(row) : isArchived(row)))
+        .map((row) => [row.productId, row.productName] as const),
+    ).entries(),
+  ];
+  const confirmBulkStatus = () => {
+    if (!bulkStatus) return;
+    const action = bulkStatus;
+    const products = bulkProducts(action);
+    void run(
+      async () => {
+        for (const [productId] of products) {
+          await client.setProductStatus({
+            idempotencyKey: crypto.randomUUID(),
+            productId,
+            status: action === "archive" ? "archived" : "active",
+          });
+          setStatusByProduct((current) =>
+            new Map(current).set(productId, action === "archive" ? "archived" : "active"),
+          );
+        }
+        setBulkStatus(null);
+        setSelected(new Set());
+        announceCatalogChanged();
+      },
+      action === "archive"
+        ? t("inventory.bulk.archived", { count: products.length })
+        : t("inventory.bulk.reactivated", { count: products.length }),
+    );
+  };
+
   const confirmStatusChange = () => {
     if (!statusTarget) return;
     const { action, productId, productName } = statusTarget;
@@ -859,10 +913,62 @@ export function InventoryDesk({
             </div>
           ) : null}
         </div>
+        {selectedRows.length > 0 ? (
+          <div className="bulk-bar" role="toolbar" aria-label={t("inventory.bulk.actions")}>
+            <strong>{t("inventory.bulk.selected", { count: selectedRows.length })}</strong>
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => openLabels(selectedRows)}
+              data-testid="inventory-bulk-labels"
+            >
+              {t("inventory.printLabels")}
+            </button>
+            {bulkProducts("archive").length > 0 ? (
+              <button
+                type="button"
+                className="button button--quiet bulk-bar__danger"
+                disabled={busy}
+                onClick={() => setBulkStatus("archive")}
+                data-testid="inventory-bulk-archive"
+              >
+                {t("inventory.bulk.archive")}
+              </button>
+            ) : null}
+            {bulkProducts("reactivate").length > 0 ? (
+              <button
+                type="button"
+                className="button button--quiet"
+                disabled={busy}
+                onClick={() => setBulkStatus("reactivate")}
+              >
+                {t("inventory.bulk.reactivate")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button button--quiet"
+              onClick={() => setSelected(new Set())}
+            >
+              {t("inventory.bulk.clear")}
+            </button>
+          </div>
+        ) : null}
         <div className="staff-table-wrap">
           <table className="staff-table">
             <thead>
               <tr>
+                <th className="stock-select">
+                  <input
+                    type="checkbox"
+                    aria-label={t("inventory.bulk.selectAll")}
+                    checked={allShownSelected}
+                    disabled={visibleRows.length === 0}
+                    onChange={toggleAllShown}
+                    data-testid="inventory-select-all"
+                  />
+                </th>
                 <th>{t("orders.product")}</th>
                 <th>{t("inventory.brand")}</th>
                 <th>{t("inventory.category")}</th>
@@ -889,6 +995,15 @@ export function InventoryDesk({
                     data-stock-level={level}
                     data-archived={archived ? "true" : undefined}
                   >
+                    <td className="stock-select">
+                      <input
+                        type="checkbox"
+                        aria-label={t("inventory.bulk.select", { name: row.productName })}
+                        checked={selected.has(row.variantId)}
+                        onChange={() => toggleRow(row.variantId)}
+                        data-testid={`inventory-select-${row.variantId}`}
+                      />
+                    </td>
                     <td>
                       <strong>{row.productName}</strong>
                       {archived ? (
@@ -908,7 +1023,7 @@ export function InventoryDesk({
                           <button
                             type="button"
                             className="button button--quiet barcode-cell__print"
-                            onClick={() => setLabelRow(row)}
+                            onClick={() => openLabels([row])}
                           >
                             {t("inventory.printLabels")}
                           </button>
@@ -933,193 +1048,142 @@ export function InventoryDesk({
                       </span>
                     </td>
                     <td className="end">
-                      <div className="row-menu-wrap">
-                        <button
-                          className="row-action row-action--trigger"
-                          disabled={busy}
-                          aria-haspopup="menu"
-                          aria-expanded={menuFor === row.variantId}
-                          title={t("inventory.actions")}
-                          aria-label={t("inventory.actions")}
-                          data-testid={`inventory-row-menu-${row.variantId}`}
-                          onClick={(event) => {
-                            if (menuFor === row.variantId) {
-                              setMenuFor(null);
-                              return;
-                            }
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setMenuPos({
-                              top: rect.bottom + 4,
-                              right: window.innerWidth - rect.right,
-                            });
-                            setMenuFor(row.variantId);
-                          }}
-                        >
-                          <Icons.edit />
-                        </button>
-                        {menuFor === row.variantId ? (
-                          <>
-                            <button
-                              type="button"
-                              className="row-menu__scrim"
-                              aria-hidden="true"
-                              tabIndex={-1}
-                              onClick={() => setMenuFor(null)}
-                            />
-                            <div
-                              className="row-menu"
-                              role="menu"
-                              style={{ top: menuPos.top, right: menuPos.right }}
-                            >
-                              {archived ? (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  className="row-menu__item"
-                                  data-testid="inventory-reactivate"
-                                  onClick={() => {
-                                    setMenuFor(null);
+                      <RowMenu
+                        disabled={busy}
+                        label={t("inventory.actions")}
+                        testId={`inventory-row-menu-${row.variantId}`}
+                        items={
+                          archived
+                            ? [
+                                {
+                                  key: "reactivate",
+                                  icon: <Icons.sync />,
+                                  label: t("inventory.reactivate"),
+                                  testId: "inventory-reactivate",
+                                  onSelect: () => {
                                     setStatusTarget({
                                       action: "reactivate",
                                       productId: row.productId,
                                       productName: row.productName,
                                     });
-                                  }}
-                                >
-                                  <Icons.sync />
-                                  {t("inventory.reactivate")}
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="row-menu__item"
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      const currentCategoryIds =
-                                        categoryIdsByProduct.get(row.productId) ?? [];
-                                      const mainCategoryId =
-                                        mainCategoryByProduct.get(row.productId) ?? "";
-                                      setDraft({
-                                        kind: "edit",
-                                        productId: row.productId,
-                                        variantId: row.variantId,
-                                        sku: row.sku,
-                                        originalName: row.productName,
-                                        name: row.productName,
-                                        originalSellingMinor: row.sellingPriceMinor ?? null,
-                                        sellingPrice:
-                                          row.sellingPriceMinor != null
-                                            ? minorToMajorInput(row.sellingPriceMinor)
-                                            : "",
-                                        originalCostMinor: row.unitCostMinor ?? null,
-                                        unitCost:
-                                          row.unitCostMinor != null
-                                            ? minorToMajorInput(row.unitCostMinor)
-                                            : "",
-                                        currentCategoryIds,
-                                        originalCategoryId: mainCategoryId,
-                                        categoryId: mainCategoryId,
-                                      });
-                                    }}
-                                  >
-                                    <Icons.edit />
-                                    {t("inventory.editDetails")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="row-menu__item"
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      setDraft({
-                                        kind: "receive",
-                                        variantId: row.variantId,
-                                        productName: row.productName,
-                                        optionSummary: row.optionSummary ?? null,
-                                        sku: row.sku,
-                                        inventoryLocationId: row.inventoryLocationId,
-                                        quantity: "",
-                                        supplierReference: "",
-                                        note: "",
-                                      });
-                                    }}
-                                  >
-                                    <Icons.receive />
-                                    {t("inventory.receive")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="row-menu__item"
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      setDraft({
-                                        kind: "adjust",
-                                        variantId: row.variantId,
-                                        productName: row.productName,
-                                        optionSummary: row.optionSummary ?? null,
-                                        sku: row.sku,
-                                        inventoryLocationId: row.inventoryLocationId,
-                                        expectedVersion: row.version,
-                                        countedQuantity: String(row.onHand),
-                                        note: "",
-                                      });
-                                    }}
-                                  >
-                                    <Icons.adjust />
-                                    {t("staff.adjust")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="row-menu__item"
-                                    disabled={transferTargets.length === 0}
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      setDraft({
-                                        kind: "transfer",
-                                        variantId: row.variantId,
-                                        productName: row.productName,
-                                        optionSummary: row.optionSummary ?? null,
-                                        sku: row.sku,
-                                        sourceInventoryLocationId: row.inventoryLocationId,
-                                        destinationInventoryLocationId:
-                                          transferTargets.find(
-                                            (loc) => loc.id !== row.inventoryLocationId,
-                                          )?.id ?? "",
-                                        quantity: "",
-                                        note: "",
-                                      });
-                                    }}
-                                  >
-                                    <Icons.transfer />
-                                    {t("inventory.transfer")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="row-menu__item row-menu__item--danger"
-                                    data-testid="inventory-archive"
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      setStatusTarget({
-                                        action: "archive",
-                                        productId: row.productId,
-                                        productName: row.productName,
-                                      });
-                                    }}
-                                  >
-                                    <Icons.trash />
-                                    {t("inventory.archive")}
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </>
-                        ) : null}
-                      </div>
+                                  },
+                                },
+                              ]
+                            : [
+                                {
+                                  key: "edit",
+                                  icon: <Icons.edit />,
+                                  label: t("inventory.editDetails"),
+                                  onSelect: () => {
+                                    const currentCategoryIds =
+                                      categoryIdsByProduct.get(row.productId) ?? [];
+                                    const mainCategoryId =
+                                      mainCategoryByProduct.get(row.productId) ?? "";
+                                    setDraft({
+                                      kind: "edit",
+                                      productId: row.productId,
+                                      variantId: row.variantId,
+                                      sku: row.sku,
+                                      originalName: row.productName,
+                                      name: row.productName,
+                                      originalSellingMinor: row.sellingPriceMinor ?? null,
+                                      sellingPrice:
+                                        row.sellingPriceMinor != null
+                                          ? minorToMajorInput(row.sellingPriceMinor)
+                                          : "",
+                                      originalCostMinor: row.unitCostMinor ?? null,
+                                      unitCost:
+                                        row.unitCostMinor != null
+                                          ? minorToMajorInput(row.unitCostMinor)
+                                          : "",
+                                      currentCategoryIds,
+                                      originalCategoryId: mainCategoryId,
+                                      categoryId: mainCategoryId,
+                                    });
+                                  },
+                                },
+                                {
+                                  key: "add-variants",
+                                  icon: <Icons.plus />,
+                                  label: t("inventory.addVariants.menu"),
+                                  testId: "inventory-add-variants",
+                                  onSelect: () => setAddingVariantsFor(row),
+                                },
+                                {
+                                  key: "receive",
+                                  icon: <Icons.receive />,
+                                  label: t("inventory.receive"),
+                                  onSelect: () => {
+                                    setDraft({
+                                      kind: "receive",
+                                      variantId: row.variantId,
+                                      productName: row.productName,
+                                      optionSummary: row.optionSummary ?? null,
+                                      sku: row.sku,
+                                      inventoryLocationId: row.inventoryLocationId,
+                                      quantity: "",
+                                      supplierReference: "",
+                                      note: "",
+                                    });
+                                  },
+                                },
+                                {
+                                  key: "adjust",
+                                  icon: <Icons.adjust />,
+                                  label: t("staff.adjust"),
+                                  onSelect: () => {
+                                    setDraft({
+                                      kind: "adjust",
+                                      variantId: row.variantId,
+                                      productName: row.productName,
+                                      optionSummary: row.optionSummary ?? null,
+                                      sku: row.sku,
+                                      inventoryLocationId: row.inventoryLocationId,
+                                      expectedVersion: row.version,
+                                      countedQuantity: String(row.onHand),
+                                      note: "",
+                                    });
+                                  },
+                                },
+                                {
+                                  key: "transfer",
+                                  icon: <Icons.transfer />,
+                                  label: t("inventory.transfer"),
+                                  disabled: transferTargets.length === 0,
+                                  onSelect: () => {
+                                    setDraft({
+                                      kind: "transfer",
+                                      variantId: row.variantId,
+                                      productName: row.productName,
+                                      optionSummary: row.optionSummary ?? null,
+                                      sku: row.sku,
+                                      sourceInventoryLocationId: row.inventoryLocationId,
+                                      destinationInventoryLocationId:
+                                        transferTargets.find(
+                                          (loc) => loc.id !== row.inventoryLocationId,
+                                        )?.id ?? "",
+                                      quantity: "",
+                                      note: "",
+                                    });
+                                  },
+                                },
+                                {
+                                  key: "archive",
+                                  icon: <Icons.trash />,
+                                  label: t("inventory.archive"),
+                                  danger: true,
+                                  testId: "inventory-archive",
+                                  onSelect: () => {
+                                    setStatusTarget({
+                                      action: "archive",
+                                      productId: row.productId,
+                                      productName: row.productName,
+                                    });
+                                  },
+                                },
+                              ]
+                        }
+                      />
                     </td>
                   </tr>
                 );
@@ -1127,13 +1191,13 @@ export function InventoryDesk({
             </tbody>
           </table>
         </div>
-        {loading ? <SkeletonTable rows={6} cols={5} label={t("inventory.loading")} /> : null}
+        {loading ? <SkeletonTable rows={6} cols={6} label={t("inventory.loading")} /> : null}
         {!loading && visibleRows.length === 0 ? (
           <p className="staff-empty">
             {normalizedQuery === "" ? t("inventory.noStock") : t("inventory.noMatch", { query })}
           </p>
         ) : null}
-        {visibleRows.length > 20 || list?.pageInfo.hasMore ? (
+        {visibleRows.length > 20 ? (
           <nav className="inventory-pagination" aria-label={t("inventory.pages")}>
             {Array.from({ length: pageCount }, (_, index) => index + 1).map((number) => (
               <button
@@ -1146,14 +1210,6 @@ export function InventoryDesk({
                 {number}
               </button>
             ))}
-            {list?.pageInfo.hasMore ? (
-              <button
-                className="button button--quiet"
-                onClick={() => void loadMore().then(() => setPage(pageCount + 1))}
-              >
-                {t("inventory.nextPage")}
-              </button>
-            ) : null}
           </nav>
         ) : null}
       </section>
@@ -1229,6 +1285,25 @@ export function InventoryDesk({
           }}
         />
       ) : null}
+      {addingVariantsFor ? (
+        <AddVariantsModal
+          client={client}
+          productId={addingVariantsFor.productId}
+          productName={addingVariantsFor.productName}
+          priceMinor={addingVariantsFor.sellingPriceMinor}
+          costMinor={addingVariantsFor.unitCostMinor}
+          locations={locations}
+          defaultLocationId={locationId}
+          onClose={() => setAddingVariantsFor(null)}
+          onAdded={(count) => {
+            const name = addingVariantsFor.productName;
+            setAddingVariantsFor(null);
+            toast.success(t("inventory.addVariants.done", { count, name }));
+            void loadLevels();
+            announceCatalogChanged();
+          }}
+        />
+      ) : null}
       {addingProduct ? (
         <AddProductModal
           client={client}
@@ -1248,14 +1323,36 @@ export function InventoryDesk({
           }}
         />
       ) : null}
-      {labelRow?.barcode ? (
+      {labelRun ? (
         <BarcodeLabelModal
-          name={labelRow.productName}
-          sku={labelRow.sku}
-          options={labelRow.optionSummary}
-          barcode={labelRow.barcode}
-          priceMinor={labelRow.sellingPriceMinor}
-          onClose={() => setLabelRow(null)}
+          labels={labelRun.labels}
+          skipped={labelRun.skipped}
+          onClose={() => setLabelRun(null)}
+        />
+      ) : null}
+      {bulkStatus ? (
+        <ConfirmDialog
+          title={
+            bulkStatus === "archive"
+              ? t("inventory.bulk.archiveTitle", { count: bulkProducts("archive").length })
+              : t("inventory.bulk.reactivateTitle", { count: bulkProducts("reactivate").length })
+          }
+          message={
+            bulkProducts(bulkStatus)
+              .map(([, name]) => name)
+              .join(", ") +
+            " — " +
+            (bulkStatus === "archive"
+              ? t("inventory.archive.message")
+              : t("inventory.reactivate.message"))
+          }
+          confirmLabel={
+            bulkStatus === "archive" ? t("inventory.bulk.archive") : t("inventory.bulk.reactivate")
+          }
+          tone={bulkStatus === "archive" ? "danger" : "primary"}
+          busy={busy}
+          onConfirm={confirmBulkStatus}
+          onCancel={() => setBulkStatus(null)}
         />
       ) : null}
 

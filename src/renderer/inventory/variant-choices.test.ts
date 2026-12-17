@@ -10,6 +10,7 @@ const stocked = (id: string, name: string) => ({
   barcode: `62${id}`,
   optionSummary: "Black / M",
   unitCostMinor: 100,
+  sellingPriceMinor: 250,
   onHand: 3,
 });
 

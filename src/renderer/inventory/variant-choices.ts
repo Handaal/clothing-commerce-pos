@@ -9,6 +9,8 @@ export interface VariantChoice {
   /** "Black / M", or null for a product without sizes. */
   readonly optionSummary: string | null;
   readonly unitCostMinor: number | null;
+  /** Today's selling price, printed on barcode labels; null when none is set. */
+  readonly sellingPriceMinor: number | null;
   /** Pieces at the location; null when it has never been stocked there. */
   readonly onHand: number | null;
 }
@@ -42,6 +44,7 @@ export async function loadVariantChoices(
         barcode: item.barcode ?? null,
         optionSummary: item.optionSummary ?? null,
         unitCostMinor: item.unitCostMinor ?? null,
+        sellingPriceMinor: item.sellingPriceMinor ?? null,
         onHand: item.onHand,
       });
     if (!response.pageInfo.hasMore || !response.pageInfo.nextCursor) break;
@@ -58,6 +61,7 @@ export async function loadVariantChoices(
         barcode: item.barcode ?? null,
         optionSummary: item.optionSummary,
         unitCostMinor: item.unitCostMinor,
+        sellingPriceMinor: item.sellingPriceMinor,
         onHand: null,
       });
   return choices;

@@ -2,6 +2,7 @@ import type { ProductMediaItem, TenantCommerceClient } from "@shifted/clothing-c
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { publicMediaUrl } from "../config";
+import { colourChoices, type ColourChoice } from "../inventory/colour-size-grid";
 import { useI18n } from "../shell/i18n";
 import { SkeletonLines } from "../shell/Skeleton";
 import { useToast } from "../shell/Toast";
@@ -14,6 +15,7 @@ import { PanelHead } from "./PanelHead";
 export type PhotosClient = Pick<
   TenantCommerceClient,
   | "listProducts"
+  | "getProduct"
   | "listProductMedia"
   | "createProductMediaUploadIntent"
   | "registerProductMedia"
@@ -26,7 +28,8 @@ const newKey = () => crypto.randomUUID();
 
 // Product photos (SDK 0.53, parity with Admin Mobile): pick a product, then add photos, describe them,
 // choose the main photo, change the order and remove photos. The first photo is the main one on the
-// website. Authorized by catalog.author for the product's brand on the server.
+// website. SDK 0.85: each photo can show one colour; the website then shows it when that colour is chosen
+// (every size). Authorized by catalog.author for the product's brand on the server.
 export function PhotosPanel({
   client,
   fetchImpl = globalThis.fetch.bind(globalThis),
@@ -132,6 +135,8 @@ function ProductPhotos({
   const { t } = useI18n();
   const toast = useToast();
   const [photos, setPhotos] = useState<ProductMediaItem[] | null>(null);
+  // The product's colours (none → no colour picker). A failed read only hides the picker.
+  const [colours, setColours] = useState<ColourChoice[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +158,18 @@ function ProductPhotos({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading transition for an external read
     void load();
   }, [load]);
+  useEffect(() => {
+    let live = true;
+    client
+      .getProduct(product.id)
+      .then((detail) => {
+        if (live) setColours(colourChoices(detail));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [client, product.id]);
 
   async function act(work: () => Promise<unknown>, success = t("website.photos.saved")) {
     setBusy(true);
@@ -268,6 +285,39 @@ function ProductPhotos({
                       <span className="muted website-photo-path">{photo.path}</span>
                     );
                   })()}
+                  {colours.length > 0 ? (
+                    <label className="field">
+                      {t("website.photos.colour")}
+                      <select
+                        value={photoColour(colours, photo.variantId)}
+                        disabled={busy}
+                        data-testid={`website-photo-colour-${photo.id}`}
+                        onChange={(e) => {
+                          const choice = colours.find((c) => c.colour === e.target.value);
+                          void act(() =>
+                            client.updateProductMedia({
+                              productId: product.id,
+                              mediaId: photo.id,
+                              variantId: choice?.variantIds[0] ?? null,
+                              idempotencyKey: newKey(),
+                            }),
+                          );
+                        }}
+                      >
+                        <option value="">{t("website.photos.allColours")}</option>
+                        {colours.map((c) => (
+                          <option key={c.colour} value={c.colour}>
+                            {c.colour}
+                          </option>
+                        ))}
+                        {photo.variantId && photoColour(colours, photo.variantId) === ONE_ITEM ? (
+                          <option value={ONE_ITEM} disabled>
+                            {t("website.photos.oneItem")}
+                          </option>
+                        ) : null}
+                      </select>
+                    </label>
+                  ) : null}
                   <label className="field">
                     {t("website.home.imageAlt")}
                     <input
@@ -375,4 +425,12 @@ function ProductPhotos({
       </div>
     </div>
   );
+}
+
+const ONE_ITEM = "\u0000one-item";
+
+/** The select value for a photo: its item's colour, "" for every colour, or one item with no colour. */
+function photoColour(colours: readonly ColourChoice[], variantId: string | null): string {
+  if (!variantId) return "";
+  return colours.find((c) => c.variantIds.includes(variantId))?.colour ?? ONE_ITEM;
 }

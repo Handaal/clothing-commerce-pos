@@ -5,6 +5,7 @@ import type { PosAuthBridge, PosRosterEntry } from "../../shared/pos-auth";
 import { isPosPinFormat } from "../../shared/pos-auth";
 import type { PosSessionLoginResult } from "../../shared/pos-session";
 import { useI18n } from "../shell/i18n";
+import { ForgotPin, type PinRecoveryClient } from "./ForgotPin";
 
 // The floor login (ADR-043), modelled on the shifted-cafe roster-first flow but server-backed: pick who you are
 // from the display-only roster cache (or type your username on a fresh till), then enter a numeric PIN on the
@@ -15,7 +16,7 @@ import { useI18n } from "../shell/i18n";
 // wrong PIN. PINs are digits only, at least 4, with NO maximum: nothing here truncates what was typed.
 const PAD = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"] as const;
 
-type Mode = "loading" | "roster" | "username" | "pin";
+type Mode = "loading" | "roster" | "username" | "pin" | "forgot";
 type Failure =
   "none" | "credentials" | "format" | "throttled" | "offlineNotReady" | "server" | "notConfigured";
 
@@ -36,6 +37,8 @@ interface LocalLoginProps {
   /** The device-bound offline verifier; present only while offline sign-in is armed on this till. */
   readonly offlineBridge?: OfflineBridge;
   readonly onOfflineSignedIn: (operator: OfflineStaffIdentity) => void;
+  /** ADR-049 "Forgot your PIN?": public API calls. Absent (no server address) hides the link. */
+  readonly pinRecovery?: PinRecoveryClient;
 }
 
 export function LocalLogin({
@@ -43,6 +46,7 @@ export function LocalLogin({
   onSignIn,
   offlineBridge,
   onOfflineSignedIn,
+  pinRecovery,
 }: LocalLoginProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<Mode>("loading");
@@ -53,6 +57,7 @@ export function LocalLogin({
   const [pin, setPin] = useState("");
   const [failure, setFailure] = useState<Failure>("none");
   const [busy, setBusy] = useState(false);
+  const [pinChanged, setPinChanged] = useState(false);
 
   const refresh = useCallback(async () => {
     const [count, entries] = await Promise.all([rosterBridge.count(), rosterBridge.roster()]);
@@ -72,6 +77,7 @@ export function LocalLogin({
   }, [refresh]);
 
   const backToStart = useCallback(() => {
+    setPinChanged(false);
     setUsername("");
     setDisplayName("");
     setPin("");
@@ -139,6 +145,42 @@ export function LocalLogin({
   }, [mode, pin, submitPin, backToStart]);
 
   if (mode === "loading") return <p className="inline-state">{t("login.preparing")}</p>;
+
+  const forgotLink = pinRecovery ? (
+    <button
+      type="button"
+      className="pin-login__back pin-login__forgot"
+      onClick={() => {
+        setFailure("none");
+        setPin("");
+        setMode("forgot");
+      }}
+    >
+      {t("forgotPin.link")}
+    </button>
+  ) : null;
+
+  if (mode === "forgot" && pinRecovery) {
+    const known = roster.find((entry) => entry.username === username);
+    return (
+      <ForgotPin
+        client={pinRecovery}
+        username={username}
+        isOwner={known ? Boolean(known.owner) : null}
+        managers={roster.filter((entry) => entry.role === "admin" && entry.username !== username)}
+        onCancel={() => setMode(username ? "pin" : "username")}
+        onDone={(who) => {
+          const entry = roster.find((candidate) => candidate.username === who);
+          setUsername(who);
+          setDisplayName(entry?.name ?? who);
+          setPin("");
+          setFailure("none");
+          setPinChanged(true);
+          setMode("pin");
+        }}
+      />
+    );
+  }
 
   if (mode === "roster") {
     return (
@@ -223,6 +265,7 @@ export function LocalLogin({
         <button type="submit" className="button button--complete" disabled={username.trim() === ""}>
           {t("login.continue")}
         </button>
+        {forgotLink}
       </form>
     );
   }
@@ -268,6 +311,10 @@ export function LocalLogin({
         <div className="notice notice--error" role="alert">
           {t(FAILURE_KEYS[failure])}
         </div>
+      ) : pinChanged ? (
+        <div className="notice notice--success" role="status">
+          {t("forgotPin.changed")}
+        </div>
       ) : null}
       <button
         type="button"
@@ -277,6 +324,7 @@ export function LocalLogin({
       >
         {busy ? t("login.signingIn") : t("login.signIn")}
       </button>
+      {forgotLink}
     </div>
   );
 }

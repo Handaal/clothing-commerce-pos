@@ -163,6 +163,8 @@ contextBridge.exposeInMainWorld("localBackups", localBackupsBridge);
 // ADR-048: this POS's own updates.
 const updatesBridge: UpdatesBridge = Object.freeze({
   getState: () => ipcRenderer.invoke("updates:get-state"),
+  checkNow: () => ipcRenderer.invoke("updates:check"),
+  download: () => ipcRenderer.invoke("updates:download"),
   installNow: () => ipcRenderer.invoke("updates:install"),
   onChange: (listener: (state: UpdateState) => void) => {
     const handler = (_event: unknown, state: UpdateState) => listener(state);

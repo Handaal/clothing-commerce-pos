@@ -4,7 +4,7 @@ import path from "node:path";
 import { registerActivityIpc } from "./activity/ipc";
 import { registerLicenceIpc, sendLicenceWithApiCalls } from "./licence/ipc";
 import { TillLicence } from "./licence/licence";
-import { startPosUpdates, watchForUpgradeRequired, type PosUpdates } from "./updates/updater";
+import { startPosUpdates } from "./updates/updater";
 import { registerCashDrawerIpc } from "./cash-drawer/ipc";
 import { registerOfflineIpc } from "./offline/ipc";
 import { registerPosAuthIpc } from "./local-users/ipc";
@@ -85,13 +85,6 @@ if (!hasSingleInstanceLock) {
       // ADR-048: this computer's own licence, checked here and sent with every API call.
       const licence = new TillLicence(app.getPath("userData"));
       sendLicenceWithApiCalls(commerceApiUrl, licence);
-      // ADR-048: a 426 from the server means this POS is too old; the update screen takes over.
-      const updates: { current?: PosUpdates } = {};
-      globalThis.fetch = watchForUpgradeRequired(
-        commerceApiUrl,
-        () => updates.current?.markRequired(),
-        globalThis.fetch,
-      );
       registerLicenceIpc(licence, rendererUrl);
       if (!developmentServerUrl) {
         await startRendererServer(path.join(__dirname, "../../dist"));
@@ -148,7 +141,7 @@ if (!hasSingleInstanceLock) {
         () => posSessionManager?.getSession()?.operator.membershipId ?? null,
       );
       registerPosSessionIpc(() => posSessionManager, rendererUrl);
-      updates.current = startPosUpdates({
+      startPosUpdates({
         apiOrigin: commerceApiUrl,
         rendererUrl,
         unsentCount: () => {

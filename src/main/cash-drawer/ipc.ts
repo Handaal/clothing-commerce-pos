@@ -124,6 +124,11 @@ export function parseMovementInput(value: unknown): RecordCashMovementInput {
     reason: text(input.reason, "reason", 200),
     operatorMembershipId: optionalUuid(input.operatorMembershipId, "operatorMembershipId"),
     operatorName: text(input.operatorName, "operatorName", 120),
+    advanceMembershipId: optionalUuid(input.advanceMembershipId, "advanceMembershipId"),
+    advanceName:
+      input.advanceName === undefined || input.advanceName === null
+        ? null
+        : text(input.advanceName, "advanceName", 120),
   };
 }
 
